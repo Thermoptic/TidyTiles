@@ -76,11 +76,10 @@ namespace
         std::vector<LayoutData> presets;
         for (const Type type : { Type::Focus, Type::Columns, Type::Rows, Type::Grid, Type::PriorityGrid, Type::Blank })
         {
-            if (auto layout = LayoutTemplates::instance().GetLayout(type); layout.has_value())
-            {
-                layout->uuid = GUID_NULL;
-                presets.push_back(layout.value());
-            }
+            // layout-templates.json only exists once a template was customised: fall back to the defaults
+            LayoutData layout = LayoutTemplates::instance().GetLayout(type).value_or(LayoutData{ .type = type });
+            layout.uuid = GUID_NULL;
+            presets.push_back(layout);
         }
         for (const GUID& id : CustomLayouts::instance().GetLayoutIdsInOrder())
         {

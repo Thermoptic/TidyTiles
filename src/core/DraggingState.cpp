@@ -3,6 +3,7 @@
 
 #include <core/Settings.h>
 #include <core/util.h>
+#include <common/logger/logger.h>
 
 DraggingState::DraggingState(const std::function<void()>& keyUpdateCallback, const std::function<bool(bool)>& layoutSwitchByWheelCallback) :
     m_secondaryMouseState(false),
