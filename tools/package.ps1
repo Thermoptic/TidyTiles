@@ -46,3 +46,6 @@ Write-Host ""
 New-Package "TidyTiles-$version-$Platform" $false
 if ($hasEditor) { New-Package "TidyTiles-$version-$Platform-full" $true }
 else { Write-Host "(WPF editor not built: no -full package)" }
+
+# robocopy leaves a non-zero exit code on success; don't leak it to CI.
+exit 0
