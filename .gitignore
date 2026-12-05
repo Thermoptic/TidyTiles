@@ -1,0 +1,7 @@
+upstream/
+out/
+obj/
+*.user
+*.binlog
+.vs/
+packages/
