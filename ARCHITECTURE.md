@@ -1,0 +1,46 @@
+# Architecture
+
+```
+TidyTiles.exe (native)                         editor\TidyTiles.Editor.exe (WPF, .NET 10, on demand)
+ ├─ src/app    wWinMain, single instance,       ▲
+ │             hooks (FancyZonesApp)            │ ShellExecute  --config "<config folder>"
+ ├─ src/core   FancyZones logic ───────────────┘ writes editor-parameters.json (monitors, pid)
+ │             zones, layouts, snapping,         editor reads/writes layout JSON files
+ │             overlay, settings, JSON data      core reloads them with FileWatcher
+ └─ src/common logger (spdlog), SettingsAPI (portable paths, FileWatcher),
+               utils (json, window, process, elevation), hooks, Display (dpi)
+```
+
+The core and editor only communicate through **files in `config\`** plus two named events
+(`src/common/interop/shared_constants.h`). That contract is why the editor can later be replaced
+(Phase 4: a small native editor) without touching the core.
+
+## Where to add things
+| I want to… | Put it in |
+|---|---|
+| change snapping/zone behaviour | `src/core/` (`WorkArea`, `Layout`, `WindowMouseSnap`, `WindowKeyboardSnap`, `FancyZones.cpp`) |
+| add a setting | `src/core/SettingsConstants.h` (key) → `Settings.cpp/h` (parse) → use via `FancyZonesSettings::settings()` |
+| add a hotkey | `FancyZones.cpp` (`HotkeyId`, `UpdateHotkey`, `WM_HOTKEY` handling) |
+| new UI strings | `src/core/strings.h` |
+| tray icon / settings window (Phase 2) | new files in `src/app/` |
+| change where data is stored | `src/common/SettingsAPI/settings_helpers.cpp` (+ `FancyZonesPaths.cs` for the editor) |
+| change the layout editor | `src/editor/TidyTiles.Editor/` (XAML/C#); shared JSON models in `src/editor/EditorCommon/` |
+| rename events/mutex | `shared_constants.h` **and** `App.xaml.cs` (exit event) |
+
+## Conventions and decisions
+- **One native project** (`TidyTiles.vcxproj`) instead of PowerToys' many; common code keeps its original folder
+  names so upstream diffs stay readable. Core files use a precompiled header (`src/core/pch.h`).
+- **No telemetry:** `src/core/trace.h` is an empty shim of the original `Trace::` calls (delete call sites over time).
+- **Strings:** English only, compiled in (`strings.h`), no .resx/.rc pipeline for the core.
+  The editor still uses its own `Properties/Resources.resx`.
+- **Logging:** spdlog, default level `warn`, file `config\Logs\tidytiles_<date>.log` (7 days). Change the level in
+  `config\log_settings.json` (`{"logLevel":"trace"}`).
+- **spdlog** is vendored in `deps/spdlog` and built in the same project. `logger.h` wraps format strings in
+  `fmt::runtime()` because MSVC rejects spdlog's compile-time format checking with wide strings.
+- **Editor location:** `editor\` subfolder, so the main folder only contains the exe and `config\`.
+- Upstream reference clone lives in `upstream/` (git-ignored; see `NOTICE.md` for the tag).
+
+## Known leftovers from upstream (candidates for cleanup)
+- `Workspaces` window-property check in `FancyZonesWindowProperties.cpp` (harmless).
+- `Trace::` call sites (28) and the editor's `Properties/Resources.resx` strings that mention PowerToys.
+- Editor settings button runs `TidyTiles.exe --settings` (implemented in Phase 2).

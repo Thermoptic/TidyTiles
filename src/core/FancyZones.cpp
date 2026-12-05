@@ -852,7 +852,8 @@ void FancyZones::ToggleEditor() noexcept
     SHELLEXECUTEINFO sei{ sizeof(sei) };
     sei.fMask = { SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI };
     sei.lpFile = editorPath.c_str();
-    sei.lpParameters = L"";
+    const std::wstring editorArgs = L"--config \"" + PTSettingsHelper::get_root_save_folder_location() + L"\"";
+    sei.lpParameters = editorArgs.c_str();
     sei.nShow = SW_SHOWDEFAULT;
     ShellExecuteEx(&sei);
     Trace::FancyZones::EditorLaunched(1);

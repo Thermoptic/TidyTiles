@@ -5,7 +5,7 @@
 
 namespace PTSettingsHelper
 {
-    constexpr inline const wchar_t* settings_filename = L"\settings.json";
+    constexpr inline const wchar_t* settings_filename = L"\\settings.json";
 
     namespace
     {
