@@ -32,6 +32,7 @@ namespace
     enum MenuId : UINT
     {
         ID_EDITOR = 1,
+        ID_EDITOR_ADVANCED,
         ID_SETTINGS,
         ID_AUTOSTART,
         ID_ADMIN,
@@ -200,9 +201,16 @@ namespace
         SetTimer(g.window, TIMER_FORCE_QUIT, 4000, nullptr); // core did not react: kill it
     }
 
-    void OpenEditor()
+    bool AdvancedEditorInstalled()
     {
-        HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, CommonSharedConstants::FANCY_ZONES_EDITOR_TOGGLE_EVENT);
+        wchar_t exe[MAX_PATH];
+        const DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        return std::filesystem::exists(std::filesystem::path(std::wstring(exe, len)).parent_path() / L"editor" / L"TidyTiles.Editor.exe");
+    }
+
+    void OpenEditor(bool advanced = false)
+    {
+        HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, advanced ? CommonSharedConstants::ADVANCED_EDITOR_EVENT : CommonSharedConstants::FANCY_ZONES_EDITOR_TOGGLE_EVENT);
         if (ev)
         {
             SetEvent(ev);
@@ -303,6 +311,10 @@ namespace
         const bool elevated = is_process_elevated();
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, ID_EDITOR, L"Open layout editor");
+        if (AdvancedEditorInstalled())
+        {
+            AppendMenuW(menu, MF_STRING, ID_EDITOR_ADVANCED, L"Advanced layout editor (WPF)");
+        }
         AppendMenuW(menu, MF_STRING, ID_SETTINGS, L"Settings...");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (IsAutostartEnabled() ? MF_CHECKED : 0), ID_AUTOSTART, L"Start with Windows");
@@ -326,6 +338,9 @@ namespace
         {
         case ID_EDITOR:
             OpenEditor();
+            break;
+        case ID_EDITOR_ADVANCED:
+            OpenEditor(true);
             break;
         case ID_SETTINGS:
             SettingsWindow::Show(g.instance);

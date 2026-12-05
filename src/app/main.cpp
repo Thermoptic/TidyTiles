@@ -21,6 +21,7 @@
 
 #include "FancyZonesApp.h"
 #include "Supervisor.h"
+#include "NativeEditor.h"
 
 namespace
 {
@@ -28,6 +29,7 @@ namespace
     {
         bool core = false;
         bool settings = false;
+        bool editor = false;
         std::wstring parentPid;
         std::wstring afterPid;
     };
@@ -48,6 +50,10 @@ namespace
             else if (a == L"--settings")
             {
                 result.settings = true;
+            }
+            else if (a == L"--editor")
+            {
+                result.editor = true;
             }
             else if (a == L"--after" && i + 1 < argc)
             {
@@ -162,6 +168,13 @@ int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In
     {
         winrt::init_apartment();
         return RunCore(args);
+    }
+
+    if (args.editor)
+    {
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        LoggerHelpers::init_logger(L"tidytiles-editor", LogSettings::tidyTilesLoggerName);
+        return NativeEditor::Run(instance);
     }
 
     winrt::init_apartment(winrt::apartment_type::single_threaded);

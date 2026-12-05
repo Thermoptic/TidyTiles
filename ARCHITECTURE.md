@@ -17,7 +17,9 @@ TidyTiles.exe (one binary, two modes)
 
 The core and editor only communicate through **files in `config\`** plus two named events
 (`src/common/interop/shared_constants.h`). That contract is why the editor can later be replaced
-(Phase 4: a small native editor) without touching the core.
+(done in Phase 4: `src/app/NativeEditor.cpp`, launched by the core as `TidyTiles.exe --editor`) without touching the core.
+The core launches the native editor by default; the WPF editor (`editor\`, optional) is used only when the tray's
+"Advanced layout editor" signals `ADVANCED_EDITOR_EVENT`.
 
 ## Where to add things
 | I want to… | Put it in |
@@ -29,7 +31,8 @@ The core and editor only communicate through **files in `config\`** plus two nam
 | tray menu entries, watchdog, autostart | `src/app/Supervisor.cpp` |
 | a row in the settings window | arrays at the top of `src/app/SettingsWindow.cpp` (key + default must match `src/core/Settings.cpp`) |
 | change where data is stored | `src/common/SettingsAPI/settings_helpers.cpp` (+ `FancyZonesPaths.cs` for the editor) |
-| change the layout editor | `src/editor/TidyTiles.Editor/` (XAML/C#); shared JSON models in `src/editor/EditorCommon/` |
+| change the everyday layout editor | `src/app/NativeEditor.cpp` (Win32/GDI; templates, new/rename/delete grid, drag dividers, apply per monitor) |
+| change the advanced editor (merge/split cells, canvas) | `src/editor/TidyTiles.Editor/` (XAML/C#); shared JSON models in `src/editor/EditorCommon/` |
 | rename events/mutex | `shared_constants.h` **and** `App.xaml.cs` (exit event) |
 
 ## Conventions and decisions

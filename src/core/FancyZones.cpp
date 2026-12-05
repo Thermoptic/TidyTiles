@@ -384,6 +384,8 @@ private:
     OnThreadExecutor m_dpiUnawareThread;
 
     EventWaiter m_toggleEditorEventWaiter;
+    EventWaiter m_advancedEditorEventWaiter;
+    std::atomic<bool> m_advancedEditorRequested{ false };
 
 
     // If non-recoverable error occurs, trigger disabling of entire FancyZones.
@@ -467,6 +469,13 @@ FancyZones::Run() noexcept
         }
     });
 
+    m_advancedEditorEventWaiter.start(CommonSharedConstants::ADVANCED_EDITOR_EVENT, [&](DWORD err) {
+        if (err == ERROR_SUCCESS)
+        {
+            m_advancedEditorRequested = true;
+            PostMessage(m_window, WM_HOTKEY, 1, 0);
+        }
+    });
 
     SyncVirtualDesktops();
 
@@ -830,6 +839,7 @@ void FancyZones::ToggleEditor() noexcept
 {
     _TRACER_;
 
+    const bool advanced = m_advancedEditorRequested.exchange(false);
     if (m_terminateEditorEvent)
     {
         SetEvent(m_terminateEditorEvent.get());
@@ -847,12 +857,20 @@ void FancyZones::ToggleEditor() noexcept
     // The editor lives in "<exe folder>ditor\" so that the main folder stays small and tidy.
     wchar_t exePath[MAX_PATH];
     const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-    const std::wstring editorPath = (std::filesystem::path(std::wstring(exePath, exeLen)).parent_path() / NonLocalizable::FZEditorExecutablePath).wstring();
+    const std::filesystem::path exeFile(std::wstring(exePath, exeLen));
+    std::wstring editorPath = (exeFile.parent_path() / NonLocalizable::FZEditorExecutablePath).wstring();
+    std::wstring editorArgs = L"--config \"" + PTSettingsHelper::get_root_save_folder_location() + L"\"";
+    // Default: the small native editor built into this exe. The WPF editor is only used on request
+    // (tray: "Advanced editor") and only if it was shipped.
+    if (!(advanced && std::filesystem::exists(editorPath)))
+    {
+        editorPath = exeFile.wstring();
+        editorArgs = L"--editor";
+    }
 
     SHELLEXECUTEINFO sei{ sizeof(sei) };
     sei.fMask = { SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI };
     sei.lpFile = editorPath.c_str();
-    const std::wstring editorArgs = L"--config \"" + PTSettingsHelper::get_root_save_folder_location() + L"\"";
     sei.lpParameters = editorArgs.c_str();
     sei.nShow = SW_SHOWDEFAULT;
     ShellExecuteEx(&sei);
