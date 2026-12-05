@@ -748,7 +748,7 @@ namespace
         H_NONE = -1,
         H_TILE = 0,        // 0..999: a layout card
         H_MON = 1000,      // 1000..1099
-        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW,
+        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE,
     };
 
     // One colour per layout: templates by position, custom layouts cycle through the rest.
@@ -1067,7 +1067,7 @@ namespace
         {
             gp::Graphics G(mem);
             G.SetSmoothingMode(gp::SmoothingModeAntiAlias);
-            G.SetTextRenderingHint(gp::TextRenderingHintClearTypeGridFit);
+            G.SetTextRenderingHint(gp::TextRenderingHintAntiAlias);
             G.Clear(kPaper);
             G.ScaleTransform(g.scale, g.scale);
 
@@ -1097,6 +1097,14 @@ namespace
             StrokeBox(G, nb, kInk, 2.f);
             Text(G, L"+ NEW GRID", 11, true, g.hover == H_NEW ? kWhite : kInk, nb);
             Text(G, g.statusText, 11, false, kMid, 176, 504, 442, 34);
+
+            {
+                const bool hc = g.hover == H_CLOSE;
+                if (hc) FillBox(G, 826.f, 8.f, 24.f, 24.f, kInk);
+                gp::Pen x(hc ? kWhite : kInk, 2.f);
+                G.DrawLine(&x, 833.f, 15.f, 843.f, 25.f);
+                G.DrawLine(&x, 843.f, 15.f, 833.f, 25.f);
+            }
 
             // ---- right column -------------------------------------------------------------------------
             Text(G, L"MONITOR", 11, true, kInk, 650, 36, 194, 18);
@@ -1173,6 +1181,7 @@ namespace
 
     int HitTest(POINT p)
     {
+        if (p.x >= 826 && p.x < 850 && p.y >= 8 && p.y < 32) return H_CLOSE;
         if (In(NewRect(), p)) return H_NEW;
         if (In(ApplyRect(), p)) return H_APPLY;
         if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
@@ -1368,6 +1377,11 @@ namespace
             SwitchMonitor(hit - H_MON);
             return;
         }
+        if (hit == H_CLOSE)
+        {
+            DestroyWindow(g.window);
+            return;
+        }
         if (!HasSel())
         {
             return;
@@ -1407,6 +1421,19 @@ namespace
         }
         case WM_ERASEBKGND:
             return 1;
+        case WM_NCHITTEST:
+        {
+            // No title bar: dragging an empty spot moves the window.
+            POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            ScreenToClient(hwnd, &pt);
+            const POINT lg{ static_cast<LONG>(pt.x / g.scale), static_cast<LONG>(pt.y / g.scale) };
+            int kind = 0, index = 0;
+            if (g.dragKind == 0 && HitTest(lg) == H_NONE && !HitDivider(lg, kind, index))
+            {
+                return HTCAPTION;
+            }
+            return HTCLIENT;
+        }
         case WM_LBUTTONDOWN:
         case WM_LBUTTONDBLCLK:
         {
@@ -1516,7 +1543,7 @@ namespace NativeEditor
         g.font = CreateFontIndirectW(&ncm.lfMessageFont); // used by the small input prompts
 
         RECT rc{ 0, 0, S(kLogicalW), S(kLogicalH) };
-        const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        const DWORD style = WS_POPUP;
         AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g.dpi);
         const int w = rc.right - rc.left, h = rc.bottom - rc.top;
         const Monitor& target = g.monitors[g.currentMonitor];
