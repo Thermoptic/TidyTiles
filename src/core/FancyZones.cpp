@@ -68,20 +68,43 @@ namespace NonLocalizable
 
 namespace
 {
-    // Layouts the mouse wheel cycles through while dragging: the ones with quick-switch
-    // hotkeys assigned (in hotkey order); when fewer than two of those exist, all custom
-    // layouts in the order they appear in the editor.
-    std::vector<GUID> WheelCycleLayoutIds() noexcept
+    // Presets the mouse wheel cycles through while dragging, in exactly the order the layout editor
+    // lists them: the six templates first, then the custom layouts as they appear in custom-layouts.json.
+    std::vector<LayoutData> WheelPresets() noexcept
     {
-        auto ids = LayoutHotkeys::instance().GetLayoutIds();
-        std::erase_if(ids, [](const GUID& id) { return !CustomLayouts::instance().GetCustomLayoutData(id).has_value(); });
-
-        if (ids.size() < 2)
+        using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        std::vector<LayoutData> presets;
+        for (const Type type : { Type::Focus, Type::Columns, Type::Rows, Type::Grid, Type::PriorityGrid, Type::Blank })
         {
-            ids = CustomLayouts::instance().GetLayoutIdsInOrder();
+            if (auto layout = LayoutTemplates::instance().GetLayout(type); layout.has_value())
+            {
+                layout->uuid = GUID_NULL;
+                presets.push_back(layout.value());
+            }
         }
+        for (const GUID& id : CustomLayouts::instance().GetLayoutIdsInOrder())
+        {
+            if (auto layout = CustomLayouts::instance().GetLayout(id); layout.has_value())
+            {
+                presets.push_back(layout.value());
+            }
+        }
+        return presets;
+    }
 
-        return ids;
+    const wchar_t* TemplateName(FancyZonesDataTypes::ZoneSetLayoutType type) noexcept
+    {
+        using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        switch (type)
+        {
+        case Type::Focus: return L"Focus";
+        case Type::Columns: return L"Columns";
+        case Type::Rows: return L"Rows";
+        case Type::Grid: return L"Grid";
+        case Type::PriorityGrid: return L"Priority grid";
+        case Type::Blank: return L"No zones";
+        default: return L"";
+        }
     }
 
     constexpr UINT_PTR MonitorRotationCommitTimerId = 0x4D525443;
@@ -1754,25 +1777,31 @@ void FancyZones::CycleLayoutByWheel(bool reverse) noexcept
 // The layout the wheel would switch the work area to, or nothing when no switch is possible
 std::optional<LayoutData> FancyZones::NextWheelLayout(const WorkArea& workArea, bool reverse) const noexcept
 {
-    const auto ids = WheelCycleLayoutIds();
-    if (ids.size() < 2)
+    const auto presets = WheelPresets();
+    const int size = static_cast<int>(presets.size());
+    if (size < 2)
     {
         return std::nullopt;
     }
 
-    std::optional<GUID> currentId{};
+    // Start from the preset that is on this monitor now; if it is not in the list, from the first/last one.
+    int next = reverse ? size - 1 : 0;
     if (const auto current = AppliedLayouts::instance().GetDeviceLayout(workArea.UniqueId()); current.has_value())
     {
-        currentId = current->uuid;
+        for (int i = 0; i < size; ++i)
+        {
+            const bool same = current->type == FancyZonesDataTypes::ZoneSetLayoutType::Custom ?
+                                  (presets[i].type == FancyZonesDataTypes::ZoneSetLayoutType::Custom && presets[i].uuid == current->uuid) :
+                                  (presets[i].type == current->type);
+            if (same)
+            {
+                next = (i + (reverse ? size - 1 : 1)) % size;
+                break;
+            }
+        }
     }
 
-    const auto nextId = FancyZonesUtils::PickNextLayoutId(ids, currentId, reverse);
-    if (!nextId.has_value())
-    {
-        return std::nullopt;
-    }
-
-    return CustomLayouts::instance().GetLayout(nextId.value());
+    return presets[next];
 }
 
 // Applies a custom layout picked by a quick switch (hotkey or wheel) to the given work area
@@ -1802,6 +1831,10 @@ void FancyZones::SwitchLayout(WorkArea* workArea, const LayoutData& layout) noex
     if (const auto layoutData = CustomLayouts::instance().GetCustomLayoutData(layout.uuid); layoutData.has_value())
     {
         workArea->ShowLayoutNameLabel(layoutData->name);
+    }
+    else if (layout.type != FancyZonesDataTypes::ZoneSetLayoutType::Custom)
+    {
+        workArea->ShowLayoutNameLabel(TemplateName(layout.type));
     }
 }
 

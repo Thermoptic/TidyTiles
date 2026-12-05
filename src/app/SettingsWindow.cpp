@@ -57,6 +57,7 @@ namespace
         { L"fancyzones_moveWindowsBasedOnPosition", L"Move windows based on their position", false },
         { L"fancyzones_restoreSize", L"Restore window size when unsnapped", false },
         { L"fancyzones_quickLayoutSwitch", L"Enable quick layout switch hotkeys", true },
+        { L"fancyzones_mouseWheelLayoutSwitch", L"Scroll the mouse wheel while dragging to switch layout", true },
         { L"fancyzones_flashZonesOnQuickSwitch", L"Flash zones when switching layout", true },
         { L"fancyzones_windowSwitching", L"Switch windows in a zone with the tab hotkeys", true },
         { L"fancyzones_displayOrWorkAreaChange_moveWindows", L"Keep windows in zones when screen layout changes", true },
@@ -382,7 +383,7 @@ namespace
     void BuildControls()
     {
         const int colX[2] = { 16, 360 };
-        const int perCol = static_cast<int>(std::size(kBools)) / 2;
+        const int perCol = (static_cast<int>(std::size(kBools)) + 1) / 2;
 
         Heading(L"Behavior", 16, 12);
         for (size_t i = 0; i < std::size(kBools); ++i)

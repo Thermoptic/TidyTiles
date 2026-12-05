@@ -39,7 +39,7 @@ struct Settings
     bool shiftDrag = true;
     bool mouseSwitch = false;
     bool mouseMiddleClickSpanningMultipleZones = false;
-    bool mouseWheelLayoutSwitch = false;
+    bool mouseWheelLayoutSwitch = true; // while dragging with zones shown: wheel cycles through all presets
     bool displayOrWorkAreaChange_moveWindows = true;
     bool zoneSetChange_flashZones = false;
     bool zoneSetChange_moveWindows = false;
