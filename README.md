@@ -21,7 +21,7 @@ config\                  created on first run: settings.json, *-layouts.json, Lo
 Two zips: `TidyTiles-<ver>-x64.zip` (lite, 0.5 MB) and `TidyTiles-<ver>-x64-full.zip` (with the WPF editor, 64 MB).
 
 ## The native editor
-Opens with the hotkey or tray icon (pastel tile design, drawn with GDI+). Choose a monitor, pick a template (focus/columns/rows/grid/priority grid/none, with zone
+Opens with the hotkey or tray icon (flat swatch-column design (one colour per layout, Helvetica Neue/Arial bold), drawn with GDI+). Choose a monitor, pick a template (focus/columns/rows/grid/priority grid/none, with zone
 count and spacing) or a custom layout, and press *Apply to this monitor* (double-click also applies). *New grid...* creates a
 rows x columns layout; drag the orange dividers of a custom grid to resize; *Rename*/*Delete* manage custom layouts.
 Not in the native editor: merging/splitting cells, canvas layouts (edit them in the advanced editor if you have the full zip;

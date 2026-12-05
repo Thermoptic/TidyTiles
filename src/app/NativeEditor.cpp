@@ -732,23 +732,50 @@ namespace
     }
 
     // ---------------------------------------------------------------------------------------------
-    // UI: "Pastel Tiles" design. Everything is drawn with GDI+ in a 880 x 560 logical-pixel space
-    // (scaled by the window DPI); there are no child controls. Hit targets are plain rectangles.
+    // UI: "Swatch Columns" design. Flat, square, one colour per layout. Everything is drawn with
+    // GDI+ in an 880 x 560 logical-pixel space (scaled by the window DPI); there are no child
+    // controls. Hit targets are plain rectangles.
     // ---------------------------------------------------------------------------------------------
 
     namespace gp = Gdiplus;
 
-    constexpr int kTileW = 161, kTileH = 138, kGap = 14;
-    constexpr int kGridX = 36, kGridY = 100, kGridR = 548, kGridB = 490;
     constexpr int kLogicalW = 880, kLogicalH = 560;
+    constexpr int kCardsX = 36, kCardsY = 36, kCardsH = 404, kCardsR = 618;
+    constexpr int kCardGap = 8, kSelW = 150, kNarrowW = 64, kMinW = 30;
 
     enum Hit
     {
         H_NONE = -1,
-        H_TILE = 0,        // 0..999
+        H_TILE = 0,        // 0..999: a layout card
         H_MON = 1000,      // 1000..1099
         H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW,
     };
+
+    // One colour per layout: templates by position, custom layouts cycle through the rest.
+    struct Swatch
+    {
+        BYTE r, g, b;
+        bool darkText;
+    };
+    const Swatch kSwatches[] = {
+        { 0xFF, 0xC2, 0x1A, true },  // focus
+        { 0xF2, 0x56, 0x23, true },  // columns
+        { 0x2D, 0x5B, 0xFF, false }, // rows
+        { 0x17, 0x17, 0x17, false }, // grid
+        { 0x4D, 0x4D, 0x4D, false }, // priority grid
+        { 0xDE, 0xDE, 0xDE, true },  // no zones
+        { 0x17, 0xA3, 0x98, true },
+        { 0xE5, 0x32, 0x2D, false },
+        { 0x8A, 0x5C, 0xFF, false },
+        { 0xFF, 0x6A, 0xA2, true },
+        { 0x00, 0xA8, 0x6B, false },
+        { 0xC9, 0xB4, 0x8A, true },
+    };
+
+    const Swatch& SwatchOf(int entryIndex)
+    {
+        return kSwatches[entryIndex < 6 ? std::max(entryIndex, 0) : 6 + ((entryIndex - 6) % 6)];
+    }
 
     RECT Rc(int x, int y, int w, int h)
     {
@@ -760,30 +787,76 @@ namespace
         return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
     }
 
-    RECT TileRect(int i)
+    int NarrowW()
     {
-        return Rc(kGridX + (i % 3) * (kTileW + kGap), kGridY + (i / 3) * (kTileH + kGap) - g.scroll, kTileW, kTileH);
+        const int n = static_cast<int>(g.entries.size());
+        if (n <= 1)
+        {
+            return kNarrowW;
+        }
+        return std::clamp(((kCardsR - kCardsX) - kSelW - (n - 1) * kCardGap) / (n - 1), kMinW, kNarrowW);
+    }
+
+    int CardW(int i)
+    {
+        return i == g.selectedEntry ? kSelW : NarrowW();
+    }
+
+    int TotalW()
+    {
+        int w = 0;
+        for (int i = 0; i < static_cast<int>(g.entries.size()); ++i)
+        {
+            w += CardW(i) + (i ? kCardGap : 0);
+        }
+        return w;
+    }
+
+    RECT CardRect(int i)
+    {
+        int x = kCardsX - g.scroll;
+        for (int j = 0; j < i; ++j)
+        {
+            x += CardW(j) + kCardGap;
+        }
+        return Rc(x, kCardsY, CardW(i), kCardsH);
     }
 
     int MaxScroll()
     {
-        const int rows = (static_cast<int>(g.entries.size()) + 2) / 3;
-        return std::max(0, rows * (kTileH + kGap) - kGap - (kGridB - kGridY));
+        return std::max(0, TotalW() - (kCardsR - kCardsX));
     }
 
-    RECT PanelRect() { return Rc(576, 32, 268, 496); }
+    void EnsureSelectedVisible()
+    {
+        if (g.selectedEntry < 0)
+        {
+            return;
+        }
+        const RECT r = CardRect(g.selectedEntry);
+        if (r.left < kCardsX)
+        {
+            g.scroll += r.left - kCardsX;
+        }
+        else if (r.right > kCardsR)
+        {
+            g.scroll += r.right - kCardsR;
+        }
+        g.scroll = std::clamp(g.scroll, 0, MaxScroll());
+    }
+
     RECT SegmentRect(int k)
     {
         const int n = static_cast<int>(std::min<size_t>(g.monitors.size(), 4));
-        const int w = (224 - 8) / n;
-        return Rc(598 + 4 + k * w, 120, w, 32);
+        const int w = (194 - 4 * (n - 1)) / n;
+        return Rc(650 + k * (w + 4), 58, w, 38);
     }
-    RECT PreviewRect() { return Rc(598, 168, 224, 120); }
-    RECT StepRect(int row, bool plus) { return Rc(plus ? 788 : 710, 300 + row * 42, 34, 34); }
-    RECT RenameRect() { return Rc(598, 388, 108, 40); }
-    RECT DeleteRect() { return Rc(714, 388, 108, 40); }
-    RECT ApplyRect() { return Rc(598, 454, 224, 52); }
-    RECT NewRect() { return Rc(36, 498, 120, 40); }
+    RECT PreviewRect() { return Rc(650, 112, 194, 108); }
+    RECT StepRect(int row, bool plus) { return Rc(plus ? 818 : 748, 238 + row * 34 + 4, 26, 26); }
+    RECT RenameRect() { return Rc(650, 322, 95, 38); }
+    RECT DeleteRect() { return Rc(749, 322, 95, 38); }
+    RECT ApplyRect() { return Rc(650, 374, 194, 66); }
+    RECT NewRect() { return Rc(36, 504, 128, 34); }
 
     bool HasSel() { return g.selectedEntry >= 0 && g.selectedEntry < static_cast<int>(g.entries.size()); }
     bool IsTemplate() { return HasSel() && !g.entries[g.selectedEntry].custom; }
@@ -818,56 +891,39 @@ namespace
 
     // ---- GDI+ helpers ------------------------------------------------------------------------------
 
-    void RRPath(gp::GraphicsPath& p, float x, float y, float w, float h, float r)
+    void FillBox(gp::Graphics& G, const RECT& rc, gp::Color c)
     {
-        float d = std::min({ r * 2, w, h });
-        if (d <= 0.5f)
-        {
-            p.AddRectangle(gp::RectF(x, y, w, h));
-            return;
-        }
-        p.AddArc(x, y, d, d, 180, 90);
-        p.AddArc(x + w - d, y, d, d, 270, 90);
-        p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-        p.AddArc(x, y + h - d, d, d, 90, 90);
-        p.CloseFigure();
-    }
-
-    void FillRR(gp::Graphics& G, float x, float y, float w, float h, float r, gp::Color c)
-    {
-        gp::GraphicsPath p;
-        RRPath(p, x, y, w, h, r);
         gp::SolidBrush b(c);
-        G.FillPath(&b, &p);
+        G.FillRectangle(&b, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top));
     }
 
-    void FillRR(gp::Graphics& G, const RECT& rc, float r, gp::Color c)
+    void FillBox(gp::Graphics& G, float x, float y, float w, float h, gp::Color c)
     {
-        FillRR(G, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), r, c);
+        gp::SolidBrush b(c);
+        G.FillRectangle(&b, x, y, w, h);
     }
 
-    void StrokeRR(gp::Graphics& G, const RECT& rc, float r, gp::Color c, float width)
+    void StrokeBox(gp::Graphics& G, const RECT& rc, gp::Color c, float width)
     {
-        gp::GraphicsPath p;
-        const float h = width / 2;
-        RRPath(p, rc.left + h, rc.top + h, static_cast<float>(rc.right - rc.left) - width, static_cast<float>(rc.bottom - rc.top) - width, r);
         gp::Pen pen(c, width);
-        G.DrawPath(&pen, &p);
+        pen.SetAlignment(gp::PenAlignmentInset);
+        G.DrawRectangle(&pen, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top));
     }
 
-    // Cheap soft shadow: a few translucent rounded rects growing outwards.
-    void Shadow(gp::Graphics& G, const RECT& rc, float r, int strength, int offsetY)
+    // Helvetica Neue if installed, otherwise Arial (the closest thing every Windows has).
+    const wchar_t* UiFont()
     {
-        for (int i = 10; i >= 1; --i)
-        {
-            FillRR(G, static_cast<float>(rc.left - i), static_cast<float>(rc.top - i + offsetY), static_cast<float>(rc.right - rc.left + i * 2), static_cast<float>(rc.bottom - rc.top + i * 2), r + i, gp::Color(static_cast<BYTE>(std::max(1, strength / 8)), 0, 0, 0));
-        }
+        static const std::wstring name = [] {
+            gp::FontFamily helvetica(L"Helvetica Neue");
+            return std::wstring(helvetica.IsAvailable() ? L"Helvetica Neue" : L"Arial");
+        }();
+        return name.c_str();
     }
 
     void Text(gp::Graphics& G, const std::wstring& s, float size, bool bold, gp::Color c, float x, float y, float w, float h,
               gp::StringAlignment ha = gp::StringAlignmentNear, gp::StringAlignment va = gp::StringAlignmentCenter)
     {
-        gp::Font font(L"Segoe UI", size, bold ? gp::FontStyleBold : gp::FontStyleRegular, gp::UnitPixel);
+        gp::Font font(UiFont(), size, bold ? gp::FontStyleBold : gp::FontStyleRegular, gp::UnitPixel);
         gp::StringFormat fmt(gp::StringFormatFlagsNoWrap);
         fmt.SetAlignment(ha);
         fmt.SetLineAlignment(va);
@@ -882,9 +938,18 @@ namespace
         Text(G, s, size, bold, c, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), ha, va);
     }
 
-    const gp::Color kBg(255, 238, 238, 236), kWhite(255, 255, 255, 255), kThumb(255, 243, 243, 243), kBlack(255, 17, 17, 17), kGrayText(255, 107, 107, 107),
-        kBtn(255, 240, 240, 240), kBtnHover(255, 228, 228, 228), kYellow(255, 255, 220, 61), kYellowHover(255, 255, 208, 20), kFaint(255, 190, 190, 190), kOrange(255, 255, 170, 40);
-    const gp::Color kPastel[3] = { gp::Color(255, 233, 243, 223), gp::Color(255, 253, 221, 210), gp::Color(255, 232, 227, 246) };
+    const gp::Color kInk(255, 23, 23, 23), kPaper(255, 236, 236, 234), kWhite(255, 255, 255, 255), kBtn(255, 222, 222, 222), kBtnHover(255, 200, 200, 200),
+        kMid(255, 77, 77, 77), kFaint(255, 150, 150, 150);
+
+    gp::Color ColorOf(const Swatch& s) { return gp::Color(255, s.r, s.g, s.b); }
+    gp::Color TextOn(const Swatch& s) { return s.darkText ? kInk : kWhite; }
+
+    std::wstring Hex(const Swatch& s)
+    {
+        wchar_t buf[16];
+        swprintf_s(buf, L"#%02X%02X%02X", s.r, s.g, s.b);
+        return buf;
+    }
 
     // Monitor-shaped box fitted (aspect-correct) into `box` with padding.
     RECT FitMonitor(const RECT& box, int pad)
@@ -897,7 +962,7 @@ namespace
         return Rc(x, y, w, h);
     }
 
-    void DrawZones(gp::Graphics& G, const Entry& e, const RECT& fit, bool numbers, bool useDrag)
+    void DrawZones(gp::Graphics& G, const Entry& e, const RECT& fit, const Swatch& sw, bool useDrag)
     {
         const Monitor& m = g.monitors[g.currentMonitor];
         const auto rects = ZoneRects(e, m.width, m.height, CurrentSpacing(e), useDrag);
@@ -905,31 +970,92 @@ namespace
         int n = 0;
         for (const auto& r : rects)
         {
-            const float x = fit.left + r.left * sx + 0.8f, y = fit.top + r.top * sy + 0.8f;
-            const float w = (r.right - r.left) * sx - 1.6f, h = (r.bottom - r.top) * sy - 1.6f;
-            FillRR(G, x, y, w, h, numbers ? 7.f : 4.f, kPastel[n % 3]);
-            if (numbers)
-            {
-                Text(G, std::to_wstring(n + 1), 15, true, kBlack, x, y, w, h, gp::StringAlignmentCenter);
-            }
+            const float x = fit.left + r.left * sx + 0.6f, y = fit.top + r.top * sy + 0.6f;
+            const float w = (r.right - r.left) * sx - 1.2f, h = (r.bottom - r.top) * sy - 1.2f;
+            FillBox(G, x, y, w, h, ColorOf(sw));
+            Text(G, std::to_wstring(n + 1), 13, true, TextOn(sw), x + 4, y + 2, w - 4, 18, gp::StringAlignmentNear, gp::StringAlignmentNear);
             ++n;
         }
         if (rects.empty())
         {
-            Text(G, L"No zones", 12, false, kGrayText, static_cast<float>(fit.left), static_cast<float>(fit.top), static_cast<float>(fit.right - fit.left), static_cast<float>(fit.bottom - fit.top), gp::StringAlignmentCenter);
+            Text(G, L"No zones", 11, false, kFaint, static_cast<float>(fit.left), static_cast<float>(fit.top), static_cast<float>(fit.right - fit.left), static_cast<float>(fit.bottom - fit.top), gp::StringAlignmentCenter);
         }
     }
 
     void Stepper(gp::Graphics& G, const wchar_t* label, int row, const std::wstring& value, bool enabled, int hMinus, int hPlus)
     {
-        Text(G, label, 13, false, kGrayText, 598, static_cast<float>(300 + row * 42), 100, 34);
+        const float y = static_cast<float>(238 + row * 34);
+        Text(G, label, 11, true, kInk, 650, y, 90, 34);
         const RECT minus = StepRect(row, false), plus = StepRect(row, true);
-        const gp::Color txt = enabled ? kBlack : kFaint;
-        FillRR(G, minus, 12, enabled && g.hover == hMinus ? kBtnHover : kBtn);
-        FillRR(G, plus, 12, enabled && g.hover == hPlus ? kBtnHover : kBtn);
-        Text(G, L"−", 17, false, txt, minus);
-        Text(G, L"+", 17, false, txt, plus);
-        Text(G, value, 14, true, txt, static_cast<float>(minus.right), static_cast<float>(minus.top), static_cast<float>(plus.left - minus.right), 34.f, gp::StringAlignmentCenter);
+        const gp::Color txt = enabled ? kInk : kFaint;
+        FillBox(G, minus, enabled && g.hover == hMinus ? kBtnHover : kBtn);
+        FillBox(G, plus, enabled && g.hover == hPlus ? kBtnHover : kBtn);
+        Text(G, L"−", 16, true, txt, minus);
+        Text(G, L"+", 16, true, txt, plus);
+        Text(G, value, 12, true, txt, static_cast<float>(minus.right), y, static_cast<float>(plus.left - minus.right), 34.f, gp::StringAlignmentCenter);
+        FillBox(G, 650.f, y + 33.f, 194.f, 1.f, kInk);
+    }
+
+    void DrawCard(gp::Graphics& G, int i)
+    {
+        const RECT r = CardRect(i);
+        const Entry& e = g.entries[i];
+        const Swatch& sw = SwatchOf(i);
+        const gp::Color bg = ColorOf(sw), fg = TextOn(sw);
+        const bool selected = i == g.selectedEntry;
+        const float w = static_cast<float>(r.right - r.left);
+
+        FillBox(G, r, bg);
+        if (selected)
+        {
+            FillBox(G, static_cast<float>(r.left), static_cast<float>(r.bottom - 8), w, 8.f, sw.darkText ? kInk : kWhite);
+        }
+        else if (g.hover == H_TILE + i)
+        {
+            FillBox(G, static_cast<float>(r.left), static_cast<float>(r.top), w, 4.f, fg);
+        }
+
+        char numberBuf[8];
+        sprintf_s(numberBuf, "%02d", i + 1);
+        const std::wstring number(numberBuf, numberBuf + strlen(numberBuf));
+        Text(G, number, 11, false, fg, static_cast<float>(r.left + 10), static_cast<float>(r.top + 8), 40, 18);
+
+        if (IsApplied(e))
+        {
+            if (selected)
+            {
+                Text(G, L"IN USE", 9, true, fg, static_cast<float>(r.right - 80), static_cast<float>(r.top + 8), 66, 18, gp::StringAlignmentFar);
+            }
+            else
+            {
+                FillBox(G, static_cast<float>(r.right - 18), static_cast<float>(r.top + 13), 8.f, 8.f, fg);
+            }
+        }
+
+        // Name, reading bottom to top.
+        std::wstring name = DisplayName(e);
+        for (auto& ch : name)
+        {
+            ch = static_cast<wchar_t>(towlower(ch));
+        }
+        const float size = selected ? 40.f : (r.right - r.left >= 50 ? 22.f : 16.f);
+        const gp::GraphicsState state = G.Save();
+        G.TranslateTransform(static_cast<float>(r.left + (selected ? 12 : 10)), static_cast<float>(r.bottom - 62));
+        G.RotateTransform(-90.f);
+        Text(G, name, size, true, fg, 0, 0, static_cast<float>(kCardsH - 62 - 40), size * 1.3f, gp::StringAlignmentNear, gp::StringAlignmentNear);
+        G.Restore(state);
+
+        // HEX (and RGB on the selected card) like a colour swatch.
+        Text(G, L"HEX", 9, true, fg, static_cast<float>(r.left + 10), static_cast<float>(r.bottom - 44), 40, 12);
+        Text(G, Hex(sw), 9, false, fg, static_cast<float>(r.left + 10), static_cast<float>(r.bottom - 32), w - 12, 12);
+        if (selected)
+        {
+            const float rx = static_cast<float>(r.right - 60);
+            Text(G, L"RGB", 9, true, fg, rx, static_cast<float>(r.bottom - 68), 46, 12, gp::StringAlignmentFar);
+            Text(G, std::to_wstring(sw.r), 9, false, fg, rx, static_cast<float>(r.bottom - 56), 46, 12, gp::StringAlignmentFar);
+            Text(G, std::to_wstring(sw.g), 9, false, fg, rx, static_cast<float>(r.bottom - 44), 46, 12, gp::StringAlignmentFar);
+            Text(G, std::to_wstring(sw.b), 9, false, fg, rx, static_cast<float>(r.bottom - 32), 46, 12, gp::StringAlignmentFar);
+        }
     }
 
     void Paint(HDC dc, const RECT& client)
@@ -942,91 +1068,59 @@ namespace
             gp::Graphics G(mem);
             G.SetSmoothingMode(gp::SmoothingModeAntiAlias);
             G.SetTextRenderingHint(gp::TextRenderingHintClearTypeGridFit);
-            G.Clear(kBg);
+            G.Clear(kPaper);
             G.ScaleTransform(g.scale, g.scale);
 
             const Monitor& m = g.monitors[g.currentMonitor];
 
-            // ---- left: title + tiles --------------------------------------------------------
-            Text(G, L"Layouts", 46, true, kBlack, 33, 24, 300, 60);
-            Text(G, std::to_wstring(g.entries.size()) + L" layouts", 13, false, kGrayText, 348, 52, 200, 24, gp::StringAlignmentFar);
-
-            G.SetClip(gp::Rect(kGridX - 6, kGridY - 4, kGridR - kGridX + 12, kGridB - kGridY + 4));
+            // ---- layout cards ----------------------------------------------------------------------
+            G.SetClip(gp::Rect(kCardsX, kCardsY, kCardsR - kCardsX, kCardsH));
             for (int i = 0; i < static_cast<int>(g.entries.size()); ++i)
             {
-                const RECT t = TileRect(i);
-                if (t.bottom < kGridY - 4 || t.top > kGridB)
+                const RECT r = CardRect(i);
+                if (r.right < kCardsX || r.left > kCardsR)
                 {
                     continue;
                 }
-                const Entry& e = g.entries[i];
-                if (g.hover == H_TILE + i && i != g.selectedEntry)
-                {
-                    Shadow(G, t, 20, 24, 3);
-                }
-                FillRR(G, t, 20, kWhite);
-                if (i == g.selectedEntry)
-                {
-                    StrokeRR(G, t, 20, kBlack, 2.f);
-                }
-                const RECT thumb = Rc(t.left + 12, t.top + 12, kTileW - 24, 84);
-                FillRR(G, thumb, 12, kThumb);
-                DrawZones(G, e, FitMonitor(thumb, 8), false, false);
-                Text(G, DisplayName(e), 13, i == g.selectedEntry, kBlack, static_cast<float>(t.left + 16), static_cast<float>(t.top + 102), kTileW - 40.f, 24.f);
-                if (IsApplied(e))
-                {
-                    FillRR(G, static_cast<float>(t.right - 24), static_cast<float>(t.top + 110), 8, 8, 4, kBlack);
-                }
+                DrawCard(G, i);
             }
             G.ResetClip();
 
-            // fade the bottom edge of the grid into the background when more rows are hidden
-            if (g.scroll < MaxScroll())
-            {
-                for (int i = 0; i < 18; ++i)
-                {
-                    gp::SolidBrush fade(gp::Color(static_cast<BYTE>(i * 9), 238, 238, 236));
-                    G.FillRectangle(&fade, gp::Rect(kGridX - 6, kGridB - 18 + i, kGridR - kGridX + 12, 1));
-                }
-            }
+            FillBox(G, static_cast<float>(kCardsX), 462.f, static_cast<float>(kCardsR - kCardsX), 6.f, kInk);
+            Text(G, std::to_wstring(g.entries.size()) + L" layouts · each one has its own colour, every zone of a layout shares it.", 11, false, kMid, 36, 474, 582, 20);
 
             const RECT nb = NewRect();
-            FillRR(G, nb, 14, g.hover == H_NEW ? kYellowHover : kYellow);
-            Text(G, L"+ New grid", 13, true, kBlack, nb);
-            Text(G, g.statusText, 12, false, kGrayText, 168, 498, 372, 40);
+            if (g.hover == H_NEW)
+            {
+                FillBox(G, nb, kInk);
+            }
+            StrokeBox(G, nb, kInk, 2.f);
+            Text(G, L"+ NEW GRID", 11, true, g.hover == H_NEW ? kWhite : kInk, nb);
+            Text(G, g.statusText, 11, false, kMid, 176, 504, 442, 34);
 
-            // ---- right panel -------------------------------------------------------------------
-            const RECT panel = PanelRect();
-            Shadow(G, panel, 28, 20, 14);
-            FillRR(G, panel, 28, kWhite);
-
-            Text(G, L"Selected", 12, false, kGrayText, 598, 52, 224, 18);
-            Text(G, HasSel() ? DisplayName(g.entries[g.selectedEntry]) : L"", 22, true, kBlack, 598, 70, 224, 36);
-
-            FillRR(G, Rc(598, 116, 224, 40), 14, kThumb);
+            // ---- right column -------------------------------------------------------------------------
+            Text(G, L"MONITOR", 11, true, kInk, 650, 36, 194, 18);
             const int monCount = static_cast<int>(std::min<size_t>(g.monitors.size(), 4));
             for (int k = 0; k < monCount; ++k)
             {
                 const RECT s = SegmentRect(k);
-                const RECT seg = Rc(s.left, s.top + 0, s.right - s.left, 32);
-                if (k == g.currentMonitor)
-                {
-                    FillRR(G, seg, 11, kWhite);
-                }
-                const std::wstring label = monCount <= 2 ? L"Monitor " + std::to_wstring(g.monitors[k].number) : std::to_wstring(g.monitors[k].number);
-                Text(G, label, 13, k == g.currentMonitor, k == g.currentMonitor ? kBlack : kGrayText, seg);
+                const bool on = k == g.currentMonitor;
+                FillBox(G, s, on ? kInk : (g.hover == H_MON + k ? kBtnHover : kBtn));
+                Text(G, std::to_wstring(g.monitors[k].number), 13, true, on ? kWhite : kInk, s);
             }
 
             const RECT prev = PreviewRect();
-            FillRR(G, prev, 14, kThumb);
             g.monitorRect = FitMonitor(prev, 8);
+            const Swatch& sel = SwatchOf(std::max(g.selectedEntry, 0));
+            const bool darkZones = sel.r + sel.g + sel.b < 300;
+            FillBox(G, prev, darkZones ? kBtn : kInk);
             if (HasSel())
             {
                 const Entry& e = g.entries[g.selectedEntry];
-                DrawZones(G, e, g.monitorRect, true, true);
+                DrawZones(G, e, g.monitorRect, sel, true);
                 if (e.custom && e.isGrid)
                 {
-                    gp::Pen handle(kOrange, 1.5f);
+                    gp::Pen handle(kWhite, 1.5f);
                     handle.SetDashStyle(gp::DashStyleDot);
                     const auto& cp = (g.dragKind == 1) ? g.dragPct : e.colPct;
                     const auto& rp = (g.dragKind == 2) ? g.dragPct : e.rowPct;
@@ -1049,20 +1143,25 @@ namespace
             }
 
             const bool tmpl = IsTemplate();
-            const Entry* sel = HasSel() ? &g.entries[g.selectedEntry] : nullptr;
-            Stepper(G, L"Zones", 0, CanCount() ? std::to_wstring(sel->zoneCount) : (tmpl ? L"–" : std::to_wstring(sel ? ZoneRects(*sel, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
-            Stepper(G, L"Spacing", 1, sel && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*sel) > 0 ? std::to_wstring(CurrentSpacing(*sel)) + L" px" : L"Off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
+            const Entry* cur = HasSel() ? &g.entries[g.selectedEntry] : nullptr;
+            Stepper(G, L"ZONES", 0, CanCount() ? std::to_wstring(cur->zoneCount) : (tmpl ? L"–" : std::to_wstring(cur ? ZoneRects(*cur, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
+            Stepper(G, L"SPACING", 1, cur && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*cur) > 0 ? std::to_wstring(CurrentSpacing(*cur)) + L" px" : L"off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
 
             const bool ce = CanEdit();
-            FillRR(G, RenameRect(), 14, ce && g.hover == H_RENAME ? kBtnHover : kBtn);
-            FillRR(G, DeleteRect(), 14, ce && g.hover == H_DELETE ? kBtnHover : kBtn);
-            Text(G, L"Rename", 13, false, ce ? kBlack : kFaint, RenameRect());
-            Text(G, L"Delete", 13, false, ce ? kBlack : kFaint, DeleteRect());
+            const RECT rn = RenameRect(), dl = DeleteRect();
+            if (ce && g.hover == H_RENAME) FillBox(G, rn, kInk);
+            if (ce && g.hover == H_DELETE) FillBox(G, dl, kInk);
+            StrokeBox(G, rn, ce ? kInk : kFaint, 2.f);
+            StrokeBox(G, dl, ce ? kInk : kFaint, 2.f);
+            Text(G, L"RENAME", 11, true, ce ? (g.hover == H_RENAME ? kWhite : kInk) : kFaint, rn);
+            Text(G, L"DELETE", 11, true, ce ? (g.hover == H_DELETE ? kWhite : kInk) : kFaint, dl);
 
             const RECT ap = ApplyRect();
-            Shadow(G, ap, 18, 44, 10);
-            FillRR(G, ap, 18, g.hover == H_APPLY ? gp::Color(255, 45, 45, 45) : kBlack);
-            Text(G, L"Apply to Monitor " + std::to_wstring(m.number), 14, true, kWhite, ap);
+            FillBox(G, ap, g.hover == H_APPLY ? kMid : kInk);
+            const gp::Color accent = sel.darkText ? ColorOf(sel) : kWhite;
+            Text(G, L"MONITOR " + std::to_wstring(m.number), 9, true, accent, static_cast<float>(ap.left + 16), static_cast<float>(ap.top + 8), 160, 16);
+            Text(G, L"Apply", 20, true, accent, static_cast<float>(ap.left + 16), static_cast<float>(ap.top + 26), 120, 34);
+            Text(G, L"→", 20, true, accent, static_cast<float>(ap.right - 50), static_cast<float>(ap.top + 26), 34, 34, gp::StringAlignmentFar);
         }
         BitBlt(dc, client.left, client.top, pw, ph, mem, 0, 0, SRCCOPY);
         SelectObject(mem, oldBmp);
@@ -1087,11 +1186,11 @@ namespace
         {
             if (In(SegmentRect(k), p)) return H_MON + k;
         }
-        if (p.x >= kGridX && p.x < kGridR && p.y >= kGridY && p.y < kGridB)
+        if (p.x >= kCardsX && p.x < kCardsR && p.y >= kCardsY && p.y < kCardsY + kCardsH)
         {
             for (int i = 0; i < static_cast<int>(g.entries.size()); ++i)
             {
-                if (In(TileRect(i), p)) return H_TILE + i;
+                if (In(CardRect(i), p)) return H_TILE + i;
             }
         }
         return H_NONE;
@@ -1256,6 +1355,7 @@ namespace
         if (hit >= H_TILE && hit < H_MON)
         {
             g.selectedEntry = hit;
+            EnsureSelectedVisible();
             Redraw();
             if (doubleClick)
             {
@@ -1361,6 +1461,7 @@ namespace
             return 0;
         case WM_MOUSEWHEEL:
         {
+            // The wheel scrolls the row of cards sideways when there are more layouts than fit.
             const int next = std::clamp(g.scroll - GET_WHEEL_DELTA_WPARAM(wp) * 70 / WHEEL_DELTA, 0, MaxScroll());
             if (next != g.scroll)
             {
@@ -1438,9 +1539,7 @@ namespace NativeEditor
         {
             g.selectedEntry = 0;
         }
-        // Scroll so that the selected row is visible.
-        const int selRow = std::max(g.selectedEntry, 0) / 3;
-        g.scroll = std::clamp(selRow >= 2 ? (selRow - 1) * (kTileH + kGap) : 0, 0, MaxScroll());
+        EnsureSelectedVisible();
 
         // Close together with the core, and when the core asks editors to exit.
         if (g.parentPid != 0)
