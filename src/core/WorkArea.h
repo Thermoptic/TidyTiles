@@ -66,6 +66,7 @@ protected:
 
 private:
     bool InitWindow(HINSTANCE hinstance);
+    ZonesOverlay* Overlay(); // creates the overlay on first use
     void InitLayout(const FancyZonesDataTypes::WorkAreaId& parentUniqueId);
     
     void CalculateZoneSet();

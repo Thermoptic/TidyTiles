@@ -76,6 +76,18 @@ namespace
 
         FancyZonesApp app(GET_RESOURCE_STRING(IDS_FANCYZONES), NonLocalizable::ModuleKey);
         app.Run();
+
+        // Idle footprint: startup touches many pages (WinRT, WMI, D2D) that are never used again.
+        // Hand them back to the OS shortly after start and once a minute; pages needed again are
+        // faulted in on demand. Does not reduce committed memory, only the resident working set.
+        std::thread([] {
+            Sleep(3000);
+            for (;;)
+            {
+                SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+                Sleep(60 * 1000);
+            }
+        }).detach();
         run_message_loop();
         return 0;
     }

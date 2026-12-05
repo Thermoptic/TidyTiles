@@ -179,7 +179,7 @@ const GUID WorkArea::GetLayoutId() const noexcept
 
 void WorkArea::ShowZones(const ZoneIndexSet& highlight, HWND draggedWindow/* = nullptr*/)
 {
-    if (m_layout && m_zonesOverlay)
+    if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(draggedWindow);
         m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber);
@@ -197,7 +197,7 @@ void WorkArea::HideZones()
 
 void WorkArea::FlashZones()
 {
-    if (m_layout && m_zonesOverlay)
+    if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(nullptr);
         m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber);
@@ -207,7 +207,7 @@ void WorkArea::FlashZones()
 
 void WorkArea::ShowLayoutNameLabel(const std::wstring& name)
 {
-    if (m_zonesOverlay && FancyZonesSettings::settings().layoutNameLabelEnabled)
+    if (FancyZonesSettings::settings().layoutNameLabelEnabled && Overlay())
     {
         const auto& settings = FancyZonesSettings::settings();
         const ZonesOverlay::LayoutNameLabelOptions options{
@@ -224,7 +224,7 @@ void WorkArea::ShowLayoutNameLabel(const std::wstring& name)
 
 void WorkArea::ShowMonitorRotationPreview(const std::vector<RECT>& windowRects, size_t monitorNumber, std::optional<bool> reverse, bool animateRotation)
 {
-    if (!m_zonesOverlay)
+    if (!Overlay())
     {
         return;
     }
@@ -250,10 +250,6 @@ void WorkArea::InitLayout()
 {
     InitLayout({});
 
-    if (m_window && m_layout)
-    {
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber);
-    }
 }
 
 void WorkArea::UpdateWindowPositions()
@@ -281,8 +277,17 @@ bool WorkArea::InitWindow(HINSTANCE hinstance)
         return false;
     }
 
-    m_zonesOverlay = std::make_unique<ZonesOverlay>(m_window);
+    // The overlay (Direct2D render target + render thread) is created lazily on first use, see Overlay().
     return true;
+}
+
+ZonesOverlay* WorkArea::Overlay()
+{
+    if (!m_zonesOverlay && m_window)
+    {
+        m_zonesOverlay = std::make_unique<ZonesOverlay>(m_window);
+    }
+    return m_zonesOverlay.get();
 }
 
 void WorkArea::InitLayout(const FancyZonesDataTypes::WorkAreaId& parentUniqueId)

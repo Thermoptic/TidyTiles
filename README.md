@@ -42,5 +42,28 @@ the menu then offers *Restart zone engine*).
 
 Note: "Start with Windows" starts TidyTiles normally (not elevated). Autostart as administrator would need a scheduled task and is not implemented.
 
+## Release package
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\package.ps1     # build + zip -> out\dist\TidyTiles-<version>-x64.zip
+powershell -ExecutionPolicy Bypass -File tools\measure.ps1     # folder size + idle RAM/CPU of the staged package
+```
+`.github/workflows/release.yml` does the same on GitHub (untested until the repo is pushed).
+
+### Measured (v0.1.0, Windows 10 22H2, x64, one 1080p-class monitor, idle, no PowerToys zones active)
+| | |
+|---|---|
+| Zip | 64.4 MB |
+| Unpacked | 160.1 MB: `TidyTiles.exe` 1.05 MB + `editor\` 159.1 MB (self-contained .NET 10 + WPF, 260 files) |
+| Tray process | working set 9.3 MB, private 2.1 MB |
+| Zone engine | working set ~0.4 MB after trim (see below), **private/committed 47.6 MB** |
+| Idle CPU | 0.00 s per 10 s |
+| Editor (only while open) | ~165 MB working set |
+
+How to read the RAM numbers: the zone engine trims its working set 3 s after start and then once a minute, so Task Manager
+shows a very small value at idle; the committed private memory (~48 MB: WinRT, WMI monitor lookup, Direct2D/DWM runtime) is
+what is left and can be paged out. Zone overlays (Direct2D) are now created on the first drag instead of at start.
+Reducing the 48 MB further would mean replacing WMI/WinRT usage in the core. The editor dominates the folder size; WPF cannot
+be trimmed, so the real fix is a native editor (roadmap item (c) in `PLAN.md`).
+
 ## License
 MIT. Contains code from Microsoft PowerToys (© Microsoft Corporation). See `LICENSE` and `NOTICE.md`.
