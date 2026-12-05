@@ -23,6 +23,7 @@ using std::max;
 #include <common/utils/json.h>
 #include <common/utils/EventWaiter.h>
 #include <common/interop/shared_constants.h>
+#include <common/LayoutSwatches.h>
 #include <common/logger/logger.h>
 #include <core/LayoutConfigurator.h>
 
@@ -751,30 +752,10 @@ namespace
         H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE,
     };
 
-    // One colour per layout: templates by position, custom layouts cycle through the rest.
-    struct Swatch
-    {
-        BYTE r, g, b;
-        bool darkText;
-    };
-    const Swatch kSwatches[] = {
-        { 0xFF, 0xC2, 0x1A, true },  // focus
-        { 0xF2, 0x56, 0x23, true },  // columns
-        { 0x2D, 0x5B, 0xFF, false }, // rows
-        { 0x17, 0x17, 0x17, false }, // grid
-        { 0x4D, 0x4D, 0x4D, false }, // priority grid
-        { 0xDE, 0xDE, 0xDE, true },  // no zones
-        { 0x17, 0xA3, 0x98, true },
-        { 0xE5, 0x32, 0x2D, false },
-        { 0x8A, 0x5C, 0xFF, false },
-        { 0xFF, 0x6A, 0xA2, true },
-        { 0x00, 0xA8, 0x6B, false },
-        { 0xC9, 0xB4, 0x8A, true },
-    };
-
+    using Swatch = LayoutSwatch;
     const Swatch& SwatchOf(int entryIndex)
     {
-        return kSwatches[entryIndex < 6 ? std::max(entryIndex, 0) : 6 + ((entryIndex - 6) % 6)];
+        return LayoutSwatchOf(entryIndex);
     }
 
     RECT Rc(int x, int y, int w, int h)

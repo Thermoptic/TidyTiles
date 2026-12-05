@@ -7,6 +7,7 @@
 #include "FancyZonesData/AppZoneHistory.h"
 #include "FancyZonesData/CustomLayouts.h"
 #include "ZonesOverlay.h"
+#include <common/LayoutSwatches.h>
 #include "Settings.h"
 #include <core/FancyZonesWindowProperties.h>
 #include <core/VirtualDesktop.h>
@@ -177,12 +178,41 @@ const GUID WorkArea::GetLayoutId() const noexcept
     return GUID{};
 }
 
+namespace
+{
+    // Position of the layout in the editor's list: the six templates, then custom layouts in file order.
+    int LayoutListIndex(const Layout& layout)
+    {
+        using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        switch (layout.Type())
+        {
+        case Type::Focus: return 0;
+        case Type::Columns: return 1;
+        case Type::Rows: return 2;
+        case Type::Grid: return 3;
+        case Type::PriorityGrid: return 4;
+        case Type::Blank: return 5;
+        default: break;
+        }
+        int index = 6;
+        for (const GUID& id : CustomLayouts::instance().GetLayoutIdsInOrder())
+        {
+            if (id == layout.Id())
+            {
+                return index;
+            }
+            ++index;
+        }
+        return index;
+    }
+}
+
 void WorkArea::ShowZones(const ZoneIndexSet& highlight, HWND draggedWindow/* = nullptr*/)
 {
     if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(draggedWindow);
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber);
+        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)));
         m_zonesOverlay->Show();
     }
 }
@@ -200,7 +230,7 @@ void WorkArea::FlashZones()
     if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(nullptr);
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber);
+        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)));
         m_zonesOverlay->Flash();
     }
 }

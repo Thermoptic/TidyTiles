@@ -102,6 +102,7 @@ namespace
 namespace NonLocalizable
 {
     const wchar_t SegoeUiFont[] = L"Segoe ui";
+    const wchar_t ZoneNumberFont[] = L"Arial";
 }
 
 float ZonesOverlay::GetAnimationAlpha()
@@ -297,7 +298,7 @@ ZonesOverlay::RenderResult ZonesOverlay::Render()
 
     if (writeFactory)
     {
-        writeFactory->CreateTextFormat(NonLocalizable::SegoeUiFont, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 80.f, L"en-US", &textFormat);
+        writeFactory->CreateTextFormat(NonLocalizable::ZoneNumberFont, nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 80.f, L"en-US", &textFormat);
     }
 
     for (auto drawableRect : m_sceneRects)
@@ -312,6 +313,18 @@ ZonesOverlay::RenderResult ZonesOverlay::Render()
 
         m_renderTarget->CreateSolidColorBrush(drawableRect.borderColor, &borderBrush);
         m_renderTarget->CreateSolidColorBrush(drawableRect.fillColor, &fillBrush);
+
+        if (drawableRect.tinted)
+        {
+            // multiply-like: darken whatever is underneath first, then lay the colour on top
+            ID2D1SolidColorBrush* shadeBrush = nullptr;
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.f, 0.f, 0.f, 0.34f * animationAlpha), &shadeBrush);
+            if (shadeBrush)
+            {
+                m_renderTarget->FillRectangle(drawableRect.rect, shadeBrush);
+                shadeBrush->Release();
+            }
+        }
 
         if (fillBrush)
         {
@@ -708,7 +721,8 @@ void ZonesOverlay::Flash()
 void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                                      const ZoneIndexSet& highlightZones,
                                      const Colors::ZoneColors& colors,
-                                     const bool showZoneText)
+                                     const bool showZoneText,
+                                     const LayoutSwatch* swatch)
 {
     std::unique_lock lock(m_mutex);
 
@@ -727,6 +741,16 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
     inactiveColor.a = colors.highlightOpacity / 100.f;
     highlightColor.a = colors.highlightOpacity / 100.f;
 
+    if (swatch)
+    {
+        // The layout's own colour, same as in the editor: strong fill, number in the editor's text colour.
+        const float r = swatch->r / 255.f, g = swatch->g / 255.f, b = swatch->b / 255.f;
+        inactiveColor = D2D1::ColorF(r, g, b, 0.74f);
+        highlightColor = D2D1::ColorF(r, g, b, 0.94f);
+        borderColor = D2D1::ColorF(r, g, b, 1.f);
+        numberColor = swatch->darkText ? D2D1::ColorF(0.09f, 0.09f, 0.09f, 1.f) : D2D1::ColorF(1.f, 1.f, 1.f, 1.f);
+    }
+
     std::vector<bool> isHighlighted(zones.size() + 1, false);
     for (ZoneIndex x : highlightZones)
     {
@@ -744,7 +768,8 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                 .fillColor = inactiveColor,
                 .textColor = numberColor,
                 .id = zone.Id(),
-                .showText = showZoneText
+                .showText = showZoneText,
+                .tinted = swatch != nullptr
             };
 
             m_sceneRects.push_back(drawableRect);
@@ -762,7 +787,8 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                 .fillColor = highlightColor,
                 .textColor = numberColor,
                 .id = zone.Id(),
-                .showText = showZoneText
+                .showText = showZoneText,
+                .tinted = swatch != nullptr
             };
 
             m_sceneRects.push_back(drawableRect);

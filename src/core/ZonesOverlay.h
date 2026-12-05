@@ -14,6 +14,7 @@
 #include "Colors.h"
 #include "LayoutConfigurator.h"
 #include "Settings.h"
+#include <common/LayoutSwatches.h>
 
 class ZonesOverlay
 {
@@ -25,6 +26,7 @@ class ZonesOverlay
         D2D1_COLOR_F textColor;
         ZoneIndex id;
         bool showText;
+        bool tinted = false; // layout colour laid over the desktop like a multiply: darken, then colour
     };
 
     struct AnimationInfo
@@ -108,7 +110,8 @@ public:
     void DrawActiveZoneSet(const ZonesMap& zones,
                            const ZoneIndexSet& highlightZones,
                            const Colors::ZoneColors& colors,
-                           const bool showZoneText);
+                           const bool showZoneText,
+                           const LayoutSwatch* swatch = nullptr);
     void ShowLayoutName(const std::wstring& text, const LayoutNameLabelOptions& options);
     void DrawMonitorRotationPreview(const std::vector<RECT>& windowRects, size_t monitorNumber, std::optional<bool> reverse, bool animateRotation);
 };
