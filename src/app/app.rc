@@ -1,5 +1,6 @@
 #include <winres.h>
-IDI_ICON1 ICON "../core/icon.ico"
+#include "resource.h"
+IDI_APP ICON "../core/icon.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,1,0,0

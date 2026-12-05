@@ -1,14 +1,18 @@
 # Architecture
 
 ```
-TidyTiles.exe (native)                         editor\TidyTiles.Editor.exe (WPF, .NET 10, on demand)
- ├─ src/app    wWinMain, single instance,       ▲
- │             hooks (FancyZonesApp)            │ ShellExecute  --config "<config folder>"
- ├─ src/core   FancyZones logic ───────────────┘ writes editor-parameters.json (monitors, pid)
- │             zones, layouts, snapping,         editor reads/writes layout JSON files
- │             overlay, settings, JSON data      core reloads them with FileWatcher
- └─ src/common logger (spdlog), SettingsAPI (portable paths, FileWatcher),
-               utils (json, window, process, elevation), hooks, Display (dpi)
+TidyTiles.exe (one binary, two modes)
+ ├─ supervisor (default, ~9 MB RAM): src/app/Supervisor.cpp  tray icon + menu, watchdog,
+ │             autostart (HKCU Run), elevation relaunch;  src/app/SettingsWindow.cpp  settings UI
+ │             └─ starts and restarts:  TidyTiles.exe --core <supervisor pid>
+ └─ core (--core): src/app/FancyZonesApp (hooks) + src/core (FancyZones logic: zones, layouts,
+               snapping, overlay, settings, JSON data) + src/common (spdlog logger, SettingsAPI with
+               portable paths + FileWatcher, utils, hooks, dpi)
+                     │ ShellExecute  --config "<config folder>"; writes editor-parameters.json
+                     ▼
+              editor\TidyTiles.Editor.exe (WPF, .NET 10, only while open)
+              reads/writes the layout JSON files; the core reloads them with FileWatcher
+              The settings window writes settings.json the same way.
 ```
 
 The core and editor only communicate through **files in `config\`** plus two named events
@@ -22,7 +26,8 @@ The core and editor only communicate through **files in `config\`** plus two nam
 | add a setting | `src/core/SettingsConstants.h` (key) → `Settings.cpp/h` (parse) → use via `FancyZonesSettings::settings()` |
 | add a hotkey | `FancyZones.cpp` (`HotkeyId`, `UpdateHotkey`, `WM_HOTKEY` handling) |
 | new UI strings | `src/core/strings.h` |
-| tray icon / settings window (Phase 2) | new files in `src/app/` |
+| tray menu entries, watchdog, autostart | `src/app/Supervisor.cpp` |
+| a row in the settings window | arrays at the top of `src/app/SettingsWindow.cpp` (key + default must match `src/core/Settings.cpp`) |
 | change where data is stored | `src/common/SettingsAPI/settings_helpers.cpp` (+ `FancyZonesPaths.cs` for the editor) |
 | change the layout editor | `src/editor/TidyTiles.Editor/` (XAML/C#); shared JSON models in `src/editor/EditorCommon/` |
 | rename events/mutex | `shared_constants.h` **and** `App.xaml.cs` (exit event) |
@@ -43,4 +48,4 @@ The core and editor only communicate through **files in `config\`** plus two nam
 ## Known leftovers from upstream (candidates for cleanup)
 - `Workspaces` window-property check in `FancyZonesWindowProperties.cpp` (harmless).
 - `Trace::` call sites (28) and the editor's `Properties/Resources.resx` strings that mention PowerToys.
-- Editor settings button runs `TidyTiles.exe --settings` (implemented in Phase 2).
+- The editor's settings button runs `TidyTiles.exe --settings`, which signals the running supervisor.
