@@ -9,6 +9,10 @@
 
 #include <commctrl.h>
 #include <windowsx.h>
+#include <objidl.h>
+using std::min;
+using std::max;
+#include <gdiplus.h>
 #include <wil/resource.h>
 #include <algorithm>
 #include <cmath>
@@ -23,6 +27,7 @@
 #include <core/LayoutConfigurator.h>
 
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "gdiplus.lib")
 
 namespace
 {
@@ -77,11 +82,13 @@ namespace
         int currentMonitor = 0;
         int selectedEntry = -1;
         std::wstring appliedUuid, appliedType; // for the current monitor
+        int appliedZones = 3, appliedSpacing = 16;
+        bool appliedShowSpacing = true;
+        float scale = 1.0f;
 
-        HWND monitorCombo = nullptr, list = nullptr, zoneEdit = nullptr, zoneSpin = nullptr, spacingCheck = nullptr, spacingEdit = nullptr;
-        HWND btnApply = nullptr, btnNew = nullptr, btnRename = nullptr, btnDelete = nullptr, status = nullptr;
-        RECT previewArea{};
-        bool updatingControls = false;
+        std::wstring statusText;
+        int scroll = 0;       // vertical scroll of the tile grid, px
+        int hover = -1;       // hovered hit target id (see Hit)
 
         // divider dragging
         RECT monitorRect{};  // preview rect of the monitor in client coordinates
@@ -360,6 +367,9 @@ namespace
                         auto al = o.GetNamedObject(L"applied-layout");
                         g.appliedUuid = Str(al, L"uuid");
                         g.appliedType = Str(al, L"type");
+                        g.appliedZones = Num(al, L"zone-count", 3);
+                        g.appliedSpacing = Num(al, L"spacing", 16);
+                        g.appliedShowSpacing = Bool(al, L"show-spacing", true);
                     }
                 }
             }
@@ -450,20 +460,7 @@ namespace
         {
             return e.showSpacing ? e.spacing : 0;
         }
-        if (g.spacingCheck && SendMessageW(g.spacingCheck, BM_GETCHECK, 0, 0) != BST_CHECKED)
-        {
-            return 0;
-        }
-        wchar_t t[16] = {};
-        GetWindowTextW(g.spacingEdit, t, 16);
-        return std::clamp(_wtoi(t), 0, 200);
-    }
-
-    int CurrentZoneCount(const Entry& e)
-    {
-        wchar_t t[16] = {};
-        GetWindowTextW(g.zoneEdit, t, 16);
-        return std::clamp(_wtoi(t), 1, 128);
+        return e.showSpacing ? e.spacing : 0;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -472,7 +469,11 @@ namespace
 
     void SetStatus(const std::wstring& text)
     {
-        SetWindowTextW(g.status, text.c_str());
+        g.statusText = text;
+        if (g.window)
+        {
+            InvalidateRect(g.window, nullptr, FALSE);
+        }
     }
 
     void ApplyToMonitor()
@@ -489,11 +490,7 @@ namespace
         bool showSpacing = e.showSpacing;
         if (!e.custom)
         {
-            zoneCount = CurrentZoneCount(e);
-            showSpacing = SendMessageW(g.spacingCheck, BM_GETCHECK, 0, 0) == BST_CHECKED;
-            wchar_t t[16] = {};
-            GetWindowTextW(g.spacingEdit, t, 16);
-            spacing = std::clamp(_wtoi(t), 0, 200);
+            showSpacing = e.spacing > 0;
         }
         else
         {
@@ -730,199 +727,380 @@ namespace
     }
 
     // ---------------------------------------------------------------------------------------------
-    // UI
+    // UI: "Pastel Tiles" design. Everything is drawn with GDI+ in a 880 x 560 logical-pixel space
+    // (scaled by the window DPI); there are no child controls. Hit targets are plain rectangles.
     // ---------------------------------------------------------------------------------------------
 
-    void RefreshList()
-    {
-        SendMessageW(g.list, LB_RESETCONTENT, 0, 0);
-        for (const auto& e : g.entries)
-        {
-            const bool applied = e.uuid == g.appliedUuid && (e.custom ? g.appliedType == L"custom" : e.type == g.appliedType);
-            SendMessageW(g.list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>((std::wstring(applied ? L"●  " : L"     ") + e.title).c_str()));
-        }
-        if (g.selectedEntry >= 0 && g.selectedEntry < static_cast<int>(g.entries.size()))
-        {
-            SendMessageW(g.list, LB_SETCURSEL, g.selectedEntry, 0);
-        }
-    }
+    namespace gp = Gdiplus;
 
-    void UpdateControlsForSelection()
-    {
-        g.updatingControls = true;
-        const bool has = g.selectedEntry >= 0;
-        const bool tmpl = has && !g.entries[g.selectedEntry].custom;
-        const bool countable = tmpl && g.entries[g.selectedEntry].type != L"blank";
-        EnableWindow(g.zoneEdit, countable);
-        EnableWindow(g.zoneSpin, countable);
-        EnableWindow(g.spacingCheck, tmpl && g.entries[g.selectedEntry].type != L"focus" && g.entries[g.selectedEntry].type != L"blank");
-        EnableWindow(g.spacingEdit, tmpl && g.entries[g.selectedEntry].type != L"focus" && g.entries[g.selectedEntry].type != L"blank");
-        EnableWindow(g.btnApply, has);
-        EnableWindow(g.btnRename, has && !tmpl);
-        EnableWindow(g.btnDelete, has && !tmpl);
-        if (tmpl)
-        {
-            const Entry& e = g.entries[g.selectedEntry];
-            SetWindowTextW(g.zoneEdit, std::to_wstring(e.zoneCount).c_str());
-            SendMessageW(g.spacingCheck, BM_SETCHECK, e.showSpacing ? BST_CHECKED : BST_UNCHECKED, 0);
-            SetWindowTextW(g.spacingEdit, std::to_wstring(e.spacing).c_str());
-        }
-        g.updatingControls = false;
-        InvalidateRect(g.window, &g.previewArea, FALSE);
-    }
+    constexpr int kTileW = 161, kTileH = 138, kGap = 14;
+    constexpr int kGridX = 36, kGridY = 100, kGridR = 548, kGridB = 490;
+    constexpr int kLogicalW = 880, kLogicalH = 560;
 
-    void SelectEntry(int index)
+    enum Hit
     {
-        g.selectedEntry = index;
-        SendMessageW(g.list, LB_SETCURSEL, index, 0);
-        UpdateControlsForSelection();
-    }
+        H_NONE = -1,
+        H_TILE = 0,        // 0..999
+        H_MON = 1000,      // 1000..1099
+        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW,
+    };
 
-    void ReloadAll(const std::wstring& selectUuid = L"")
+    RECT Rc(int x, int y, int w, int h)
     {
-        LoadEntries();
-        LoadApplied();
-        int sel = g.selectedEntry;
-        if (!selectUuid.empty())
-        {
-            for (size_t i = 0; i < g.entries.size(); ++i)
-            {
-                if (g.entries[i].uuid == selectUuid)
-                {
-                    sel = static_cast<int>(i);
-                }
-            }
-        }
-        if (sel >= static_cast<int>(g.entries.size()))
-        {
-            sel = static_cast<int>(g.entries.size()) - 1;
-        }
-        g.selectedEntry = sel;
-        RefreshList();
-        UpdateControlsForSelection();
-    }
-
-    // Preview rectangle of the monitor inside the preview area, aspect-correct.
-    RECT FitMonitor()
-    {
-        const Monitor& m = g.monitors[g.currentMonitor];
-        const int aw = g.previewArea.right - g.previewArea.left - S(16);
-        const int ah = g.previewArea.bottom - g.previewArea.top - S(16);
-        const double scale = std::min(static_cast<double>(aw) / m.width, static_cast<double>(ah) / m.height);
-        const int w = static_cast<int>(m.width * scale), h = static_cast<int>(m.height * scale);
-        const int x = g.previewArea.left + (g.previewArea.right - g.previewArea.left - w) / 2;
-        const int y = g.previewArea.top + (g.previewArea.bottom - g.previewArea.top - h) / 2;
         return RECT{ x, y, x + w, y + h };
     }
 
-    void Paint(HDC dc)
+    bool In(const RECT& r, POINT p)
     {
-        const int pw = g.previewArea.right - g.previewArea.left, ph = g.previewArea.bottom - g.previewArea.top;
+        return p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+    }
+
+    RECT TileRect(int i)
+    {
+        return Rc(kGridX + (i % 3) * (kTileW + kGap), kGridY + (i / 3) * (kTileH + kGap) - g.scroll, kTileW, kTileH);
+    }
+
+    int MaxScroll()
+    {
+        const int rows = (static_cast<int>(g.entries.size()) + 2) / 3;
+        return std::max(0, rows * (kTileH + kGap) - kGap - (kGridB - kGridY));
+    }
+
+    RECT PanelRect() { return Rc(576, 32, 268, 496); }
+    RECT SegmentRect(int k)
+    {
+        const int n = static_cast<int>(std::min<size_t>(g.monitors.size(), 4));
+        const int w = (224 - 8) / n;
+        return Rc(598 + 4 + k * w, 120, w, 32);
+    }
+    RECT PreviewRect() { return Rc(598, 168, 224, 120); }
+    RECT StepRect(int row, bool plus) { return Rc(plus ? 788 : 710, 300 + row * 42, 34, 34); }
+    RECT RenameRect() { return Rc(598, 388, 108, 40); }
+    RECT DeleteRect() { return Rc(714, 388, 108, 40); }
+    RECT ApplyRect() { return Rc(598, 454, 224, 52); }
+    RECT NewRect() { return Rc(36, 498, 120, 40); }
+
+    bool HasSel() { return g.selectedEntry >= 0 && g.selectedEntry < static_cast<int>(g.entries.size()); }
+    bool IsTemplate() { return HasSel() && !g.entries[g.selectedEntry].custom; }
+    bool CanCount() { return IsTemplate() && g.entries[g.selectedEntry].type != L"blank"; }
+    bool CanSpace() { return IsTemplate() && g.entries[g.selectedEntry].type != L"blank" && g.entries[g.selectedEntry].type != L"focus"; }
+    bool CanEdit() { return HasSel() && g.entries[g.selectedEntry].custom; }
+
+    std::wstring DisplayName(const Entry& e)
+    {
+        const size_t skip = e.custom ? wcslen(L"Custom: ") : wcslen(L"Template: ");
+        return e.title.size() > skip ? e.title.substr(skip) : e.title;
+    }
+
+    bool IsApplied(const Entry& e)
+    {
+        return e.uuid == g.appliedUuid && (e.custom ? g.appliedType == L"custom" : e.type == g.appliedType);
+    }
+
+    // The template matching what is applied to this monitor shows the applied zone count/spacing.
+    void SyncTemplateFromApplied()
+    {
+        for (auto& e : g.entries)
+        {
+            if (!e.custom && e.type == g.appliedType && !g.appliedType.empty())
+            {
+                e.zoneCount = g.appliedZones;
+                e.spacing = g.appliedSpacing;
+                e.showSpacing = g.appliedShowSpacing;
+            }
+        }
+    }
+
+    // ---- GDI+ helpers ------------------------------------------------------------------------------
+
+    void RRPath(gp::GraphicsPath& p, float x, float y, float w, float h, float r)
+    {
+        float d = std::min({ r * 2, w, h });
+        if (d <= 0.5f)
+        {
+            p.AddRectangle(gp::RectF(x, y, w, h));
+            return;
+        }
+        p.AddArc(x, y, d, d, 180, 90);
+        p.AddArc(x + w - d, y, d, d, 270, 90);
+        p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+        p.AddArc(x, y + h - d, d, d, 90, 90);
+        p.CloseFigure();
+    }
+
+    void FillRR(gp::Graphics& G, float x, float y, float w, float h, float r, gp::Color c)
+    {
+        gp::GraphicsPath p;
+        RRPath(p, x, y, w, h, r);
+        gp::SolidBrush b(c);
+        G.FillPath(&b, &p);
+    }
+
+    void FillRR(gp::Graphics& G, const RECT& rc, float r, gp::Color c)
+    {
+        FillRR(G, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), r, c);
+    }
+
+    void StrokeRR(gp::Graphics& G, const RECT& rc, float r, gp::Color c, float width)
+    {
+        gp::GraphicsPath p;
+        const float h = width / 2;
+        RRPath(p, rc.left + h, rc.top + h, static_cast<float>(rc.right - rc.left) - width, static_cast<float>(rc.bottom - rc.top) - width, r);
+        gp::Pen pen(c, width);
+        G.DrawPath(&pen, &p);
+    }
+
+    // Cheap soft shadow: a few translucent rounded rects growing outwards.
+    void Shadow(gp::Graphics& G, const RECT& rc, float r, int strength, int offsetY)
+    {
+        for (int i = 10; i >= 1; --i)
+        {
+            FillRR(G, static_cast<float>(rc.left - i), static_cast<float>(rc.top - i + offsetY), static_cast<float>(rc.right - rc.left + i * 2), static_cast<float>(rc.bottom - rc.top + i * 2), r + i, gp::Color(static_cast<BYTE>(std::max(1, strength / 8)), 0, 0, 0));
+        }
+    }
+
+    void Text(gp::Graphics& G, const std::wstring& s, float size, bool bold, gp::Color c, float x, float y, float w, float h,
+              gp::StringAlignment ha = gp::StringAlignmentNear, gp::StringAlignment va = gp::StringAlignmentCenter)
+    {
+        gp::Font font(L"Segoe UI", size, bold ? gp::FontStyleBold : gp::FontStyleRegular, gp::UnitPixel);
+        gp::StringFormat fmt(gp::StringFormatFlagsNoWrap);
+        fmt.SetAlignment(ha);
+        fmt.SetLineAlignment(va);
+        fmt.SetTrimming(gp::StringTrimmingEllipsisCharacter);
+        gp::SolidBrush b(c);
+        G.DrawString(s.c_str(), -1, &font, gp::RectF(x, y, w, h), &fmt, &b);
+    }
+
+    void Text(gp::Graphics& G, const std::wstring& s, float size, bool bold, gp::Color c, const RECT& rc,
+              gp::StringAlignment ha = gp::StringAlignmentCenter, gp::StringAlignment va = gp::StringAlignmentCenter)
+    {
+        Text(G, s, size, bold, c, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), ha, va);
+    }
+
+    const gp::Color kBg(255, 238, 238, 236), kWhite(255, 255, 255, 255), kThumb(255, 243, 243, 243), kBlack(255, 17, 17, 17), kGrayText(255, 107, 107, 107),
+        kBtn(255, 240, 240, 240), kBtnHover(255, 228, 228, 228), kYellow(255, 255, 220, 61), kYellowHover(255, 255, 208, 20), kFaint(255, 190, 190, 190), kOrange(255, 255, 170, 40);
+    const gp::Color kPastel[3] = { gp::Color(255, 233, 243, 223), gp::Color(255, 253, 221, 210), gp::Color(255, 232, 227, 246) };
+
+    // Monitor-shaped box fitted (aspect-correct) into `box` with padding.
+    RECT FitMonitor(const RECT& box, int pad)
+    {
+        const Monitor& m = g.monitors[g.currentMonitor];
+        const int aw = box.right - box.left - pad * 2, ah = box.bottom - box.top - pad * 2;
+        const double scale = std::min(static_cast<double>(aw) / m.width, static_cast<double>(ah) / m.height);
+        const int w = static_cast<int>(m.width * scale), h = static_cast<int>(m.height * scale);
+        const int x = box.left + (box.right - box.left - w) / 2, y = box.top + (box.bottom - box.top - h) / 2;
+        return Rc(x, y, w, h);
+    }
+
+    void DrawZones(gp::Graphics& G, const Entry& e, const RECT& fit, bool numbers, bool useDrag)
+    {
+        const Monitor& m = g.monitors[g.currentMonitor];
+        const auto rects = ZoneRects(e, m.width, m.height, CurrentSpacing(e), useDrag);
+        const float sx = static_cast<float>(fit.right - fit.left) / m.width, sy = static_cast<float>(fit.bottom - fit.top) / m.height;
+        int n = 0;
+        for (const auto& r : rects)
+        {
+            const float x = fit.left + r.left * sx + 0.8f, y = fit.top + r.top * sy + 0.8f;
+            const float w = (r.right - r.left) * sx - 1.6f, h = (r.bottom - r.top) * sy - 1.6f;
+            FillRR(G, x, y, w, h, numbers ? 7.f : 4.f, kPastel[n % 3]);
+            if (numbers)
+            {
+                Text(G, std::to_wstring(n + 1), 15, true, kBlack, x, y, w, h, gp::StringAlignmentCenter);
+            }
+            ++n;
+        }
+        if (rects.empty())
+        {
+            Text(G, L"No zones", 12, false, kGrayText, static_cast<float>(fit.left), static_cast<float>(fit.top), static_cast<float>(fit.right - fit.left), static_cast<float>(fit.bottom - fit.top), gp::StringAlignmentCenter);
+        }
+    }
+
+    void Stepper(gp::Graphics& G, const wchar_t* label, int row, const std::wstring& value, bool enabled, int hMinus, int hPlus)
+    {
+        Text(G, label, 13, false, kGrayText, 598, static_cast<float>(300 + row * 42), 100, 34);
+        const RECT minus = StepRect(row, false), plus = StepRect(row, true);
+        const gp::Color txt = enabled ? kBlack : kFaint;
+        FillRR(G, minus, 12, enabled && g.hover == hMinus ? kBtnHover : kBtn);
+        FillRR(G, plus, 12, enabled && g.hover == hPlus ? kBtnHover : kBtn);
+        Text(G, L"−", 17, false, txt, minus);
+        Text(G, L"+", 17, false, txt, plus);
+        Text(G, value, 14, true, txt, static_cast<float>(minus.right), static_cast<float>(minus.top), static_cast<float>(plus.left - minus.right), 34.f, gp::StringAlignmentCenter);
+    }
+
+    void Paint(HDC dc, const RECT& client)
+    {
+        const int pw = client.right - client.left, ph = client.bottom - client.top;
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, pw, ph);
         HGDIOBJ oldBmp = SelectObject(mem, bmp);
-        SetViewportOrgEx(mem, -g.previewArea.left, -g.previewArea.top, nullptr);
-
-        HBRUSH bg = CreateSolidBrush(RGB(32, 34, 38));
-        FillRect(mem, &g.previewArea, bg);
-        DeleteObject(bg);
-
-        g.monitorRect = FitMonitor();
-        const Monitor& m = g.monitors[g.currentMonitor];
-        HBRUSH screen = CreateSolidBrush(RGB(54, 58, 66));
-        FillRect(mem, &g.monitorRect, screen);
-        DeleteObject(screen);
-
-        SelectObject(mem, g.font);
-        SetBkMode(mem, TRANSPARENT);
-
-        if (g.selectedEntry >= 0)
         {
-            const Entry& e = g.entries[g.selectedEntry];
-            Entry tmp = e;
-            if (!e.custom)
-            {
-                tmp.zoneCount = CurrentZoneCount(e);
-            }
-            const int spacing = CurrentSpacing(e);
-            auto rects = ZoneRects(tmp, m.width, m.height, spacing, true);
-            const double sx = static_cast<double>(g.monitorRect.right - g.monitorRect.left) / m.width;
-            const double sy = static_cast<double>(g.monitorRect.bottom - g.monitorRect.top) / m.height;
+            gp::Graphics G(mem);
+            G.SetSmoothingMode(gp::SmoothingModeAntiAlias);
+            G.SetTextRenderingHint(gp::TextRenderingHintClearTypeGridFit);
+            G.Clear(kBg);
+            G.ScaleTransform(g.scale, g.scale);
 
-            HBRUSH zoneBrush = CreateSolidBrush(RGB(70, 130, 220));
-            HPEN pen = CreatePen(PS_SOLID, 1, RGB(200, 225, 255));
-            SelectObject(mem, pen);
-            SelectObject(mem, zoneBrush);
-            int number = 1;
-            SetTextColor(mem, RGB(255, 255, 255));
-            for (const auto& r : rects)
-            {
-                RECT d{ g.monitorRect.left + static_cast<int>(r.left * sx), g.monitorRect.top + static_cast<int>(r.top * sy),
-                        g.monitorRect.left + static_cast<int>(r.right * sx), g.monitorRect.top + static_cast<int>(r.bottom * sy) };
-                Rectangle(mem, d.left, d.top, d.right, d.bottom);
-                DrawTextW(mem, std::to_wstring(number++).c_str(), -1, &d, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
-            DeleteObject(pen);
-            DeleteObject(zoneBrush);
+            const Monitor& m = g.monitors[g.currentMonitor];
 
-            if (rects.empty())
-            {
-                SetTextColor(mem, RGB(200, 200, 200));
-                DrawTextW(mem, L"No zones", -1, &g.monitorRect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
+            // ---- left: title + tiles --------------------------------------------------------
+            Text(G, L"Layouts", 46, true, kBlack, 33, 24, 300, 60);
+            Text(G, std::to_wstring(g.entries.size()) + L" layouts", 13, false, kGrayText, 348, 52, 200, 24, gp::StringAlignmentFar);
 
-            // Grid dividers: draw handles so it is clear they can be dragged.
-            if (e.custom && e.isGrid)
+            G.SetClip(gp::Rect(kGridX - 6, kGridY - 4, kGridR - kGridX + 12, kGridB - kGridY + 4));
+            for (int i = 0; i < static_cast<int>(g.entries.size()); ++i)
             {
-                HPEN handle = CreatePen(PS_DOT, 2, RGB(255, 200, 80));
-                SelectObject(mem, handle);
-                const auto& cp = (g.dragKind == 1) ? g.dragPct : e.colPct;
-                const auto& rp = (g.dragKind == 2) ? g.dragPct : e.rowPct;
-                int acc = 0;
-                for (size_t i = 0; i + 1 < cp.size(); ++i)
+                const RECT t = TileRect(i);
+                if (t.bottom < kGridY - 4 || t.top > kGridB)
                 {
-                    acc += cp[i];
-                    const int x = g.monitorRect.left + static_cast<int>((g.monitorRect.right - g.monitorRect.left) * acc / 10000.0);
-                    MoveToEx(mem, x, g.monitorRect.top, nullptr);
-                    LineTo(mem, x, g.monitorRect.bottom);
+                    continue;
                 }
-                acc = 0;
-                for (size_t i = 0; i + 1 < rp.size(); ++i)
+                const Entry& e = g.entries[i];
+                if (g.hover == H_TILE + i && i != g.selectedEntry)
                 {
-                    acc += rp[i];
-                    const int y = g.monitorRect.top + static_cast<int>((g.monitorRect.bottom - g.monitorRect.top) * acc / 10000.0);
-                    MoveToEx(mem, g.monitorRect.left, y, nullptr);
-                    LineTo(mem, g.monitorRect.right, y);
+                    Shadow(G, t, 20, 24, 3);
                 }
-                DeleteObject(handle);
+                FillRR(G, t, 20, kWhite);
+                if (i == g.selectedEntry)
+                {
+                    StrokeRR(G, t, 20, kBlack, 2.f);
+                }
+                const RECT thumb = Rc(t.left + 12, t.top + 12, kTileW - 24, 84);
+                FillRR(G, thumb, 12, kThumb);
+                DrawZones(G, e, FitMonitor(thumb, 8), false, false);
+                Text(G, DisplayName(e), 13, i == g.selectedEntry, kBlack, static_cast<float>(t.left + 16), static_cast<float>(t.top + 102), kTileW - 40.f, 24.f);
+                if (IsApplied(e))
+                {
+                    FillRR(G, static_cast<float>(t.right - 24), static_cast<float>(t.top + 110), 8, 8, 4, kBlack);
+                }
             }
+            G.ResetClip();
+
+            // fade the bottom edge of the grid into the background when more rows are hidden
+            if (g.scroll < MaxScroll())
+            {
+                for (int i = 0; i < 18; ++i)
+                {
+                    gp::SolidBrush fade(gp::Color(static_cast<BYTE>(i * 9), 238, 238, 236));
+                    G.FillRectangle(&fade, gp::Rect(kGridX - 6, kGridB - 18 + i, kGridR - kGridX + 12, 1));
+                }
+            }
+
+            const RECT nb = NewRect();
+            FillRR(G, nb, 14, g.hover == H_NEW ? kYellowHover : kYellow);
+            Text(G, L"+ New grid", 13, true, kBlack, nb);
+            Text(G, g.statusText, 12, false, kGrayText, 168, 498, 372, 40);
+
+            // ---- right panel -------------------------------------------------------------------
+            const RECT panel = PanelRect();
+            Shadow(G, panel, 28, 20, 14);
+            FillRR(G, panel, 28, kWhite);
+
+            Text(G, L"Selected", 12, false, kGrayText, 598, 52, 224, 18);
+            Text(G, HasSel() ? DisplayName(g.entries[g.selectedEntry]) : L"", 22, true, kBlack, 598, 70, 224, 36);
+
+            FillRR(G, Rc(598, 116, 224, 40), 14, kThumb);
+            const int monCount = static_cast<int>(std::min<size_t>(g.monitors.size(), 4));
+            for (int k = 0; k < monCount; ++k)
+            {
+                const RECT s = SegmentRect(k);
+                const RECT seg = Rc(s.left, s.top + 0, s.right - s.left, 32);
+                if (k == g.currentMonitor)
+                {
+                    FillRR(G, seg, 11, kWhite);
+                }
+                const std::wstring label = monCount <= 2 ? L"Monitor " + std::to_wstring(g.monitors[k].number) : std::to_wstring(g.monitors[k].number);
+                Text(G, label, 13, k == g.currentMonitor, k == g.currentMonitor ? kBlack : kGrayText, seg);
+            }
+
+            const RECT prev = PreviewRect();
+            FillRR(G, prev, 14, kThumb);
+            g.monitorRect = FitMonitor(prev, 8);
+            if (HasSel())
+            {
+                const Entry& e = g.entries[g.selectedEntry];
+                DrawZones(G, e, g.monitorRect, true, true);
+                if (e.custom && e.isGrid)
+                {
+                    gp::Pen handle(kOrange, 1.5f);
+                    handle.SetDashStyle(gp::DashStyleDot);
+                    const auto& cp = (g.dragKind == 1) ? g.dragPct : e.colPct;
+                    const auto& rp = (g.dragKind == 2) ? g.dragPct : e.rowPct;
+                    const float mw = static_cast<float>(g.monitorRect.right - g.monitorRect.left), mh = static_cast<float>(g.monitorRect.bottom - g.monitorRect.top);
+                    int acc = 0;
+                    for (size_t i = 0; i + 1 < cp.size(); ++i)
+                    {
+                        acc += cp[i];
+                        const float x = g.monitorRect.left + mw * acc / 10000.f;
+                        G.DrawLine(&handle, x, static_cast<float>(g.monitorRect.top), x, static_cast<float>(g.monitorRect.bottom));
+                    }
+                    acc = 0;
+                    for (size_t i = 0; i + 1 < rp.size(); ++i)
+                    {
+                        acc += rp[i];
+                        const float y = g.monitorRect.top + mh * acc / 10000.f;
+                        G.DrawLine(&handle, static_cast<float>(g.monitorRect.left), y, static_cast<float>(g.monitorRect.right), y);
+                    }
+                }
+            }
+
+            const bool tmpl = IsTemplate();
+            const Entry* sel = HasSel() ? &g.entries[g.selectedEntry] : nullptr;
+            Stepper(G, L"Zones", 0, CanCount() ? std::to_wstring(sel->zoneCount) : (tmpl ? L"–" : std::to_wstring(sel ? ZoneRects(*sel, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
+            Stepper(G, L"Spacing", 1, sel && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*sel) > 0 ? std::to_wstring(CurrentSpacing(*sel)) + L" px" : L"Off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
+
+            const bool ce = CanEdit();
+            FillRR(G, RenameRect(), 14, ce && g.hover == H_RENAME ? kBtnHover : kBtn);
+            FillRR(G, DeleteRect(), 14, ce && g.hover == H_DELETE ? kBtnHover : kBtn);
+            Text(G, L"Rename", 13, false, ce ? kBlack : kFaint, RenameRect());
+            Text(G, L"Delete", 13, false, ce ? kBlack : kFaint, DeleteRect());
+
+            const RECT ap = ApplyRect();
+            Shadow(G, ap, 18, 44, 10);
+            FillRR(G, ap, 18, g.hover == H_APPLY ? gp::Color(255, 45, 45, 45) : kBlack);
+            Text(G, L"Apply to Monitor " + std::to_wstring(m.number), 14, true, kWhite, ap);
         }
-
-        SetTextColor(mem, RGB(190, 195, 205));
-        std::wstring caption = L"Monitor " + std::to_wstring(m.number) + L"  " + std::to_wstring(m.width) + L" x " + std::to_wstring(m.height);
-        RECT cap{ g.previewArea.left + S(8), g.previewArea.top + S(4), g.previewArea.right, g.previewArea.top + S(24) };
-        DrawTextW(mem, caption.c_str(), -1, &cap, DT_LEFT | DT_SINGLELINE);
-
-        SetViewportOrgEx(mem, 0, 0, nullptr);
-        BitBlt(dc, g.previewArea.left, g.previewArea.top, pw, ph, mem, 0, 0, SRCCOPY);
+        BitBlt(dc, client.left, client.top, pw, ph, mem, 0, 0, SRCCOPY);
         SelectObject(mem, oldBmp);
         DeleteObject(bmp);
         DeleteDC(mem);
     }
 
-    // Returns divider hit under the cursor: kind 1 = column, 2 = row (index = divider number).
+    // ---- interaction -------------------------------------------------------------------------------
+
+    int HitTest(POINT p)
+    {
+        if (In(NewRect(), p)) return H_NEW;
+        if (In(ApplyRect(), p)) return H_APPLY;
+        if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
+        if (In(DeleteRect(), p)) return CanEdit() ? H_DELETE : H_NONE;
+        for (int row = 0; row < 2; ++row)
+        {
+            if (In(StepRect(row, false), p)) return (row == 0 ? CanCount() : CanSpace()) ? (row == 0 ? H_ZMINUS : H_SMINUS) : H_NONE;
+            if (In(StepRect(row, true), p)) return (row == 0 ? CanCount() : CanSpace()) ? (row == 0 ? H_ZPLUS : H_SPLUS) : H_NONE;
+        }
+        for (int k = 0; k < static_cast<int>(std::min<size_t>(g.monitors.size(), 4)); ++k)
+        {
+            if (In(SegmentRect(k), p)) return H_MON + k;
+        }
+        if (p.x >= kGridX && p.x < kGridR && p.y >= kGridY && p.y < kGridB)
+        {
+            for (int i = 0; i < static_cast<int>(g.entries.size()); ++i)
+            {
+                if (In(TileRect(i), p)) return H_TILE + i;
+            }
+        }
+        return H_NONE;
+    }
+
+    // Divider under the cursor in the panel preview: kind 1 = column, 2 = row.
     bool HitDivider(POINT pt, int& kind, int& index)
     {
-        if (g.selectedEntry < 0 || !g.entries[g.selectedEntry].custom || !g.entries[g.selectedEntry].isGrid)
-        {
-            return false;
-        }
-        if (!PtInRect(&g.monitorRect, pt))
+        if (!HasSel() || !g.entries[g.selectedEntry].custom || !g.entries[g.selectedEntry].isGrid || !In(g.monitorRect, pt))
         {
             return false;
         }
         const Entry& e = g.entries[g.selectedEntry];
-        const int tol = S(5);
+        const int tol = 5;
         int acc = 0;
         for (size_t i = 0; i + 1 < e.colPct.size(); ++i)
         {
@@ -938,6 +1116,11 @@ namespace
             if (std::abs(pt.y - y) <= tol) { kind = 2; index = static_cast<int>(i); return true; }
         }
         return false;
+    }
+
+    void Redraw()
+    {
+        InvalidateRect(g.window, nullptr, FALSE);
     }
 
     void DragTo(POINT pt)
@@ -956,7 +1139,28 @@ namespace
         g.dragPct = original;
         g.dragPct[g.dragIndex] = boundary - before;
         g.dragPct[g.dragIndex + 1] = pair - g.dragPct[g.dragIndex];
-        InvalidateRect(g.window, &g.previewArea, FALSE);
+        Redraw();
+    }
+
+    void ReloadAll(const std::wstring& selectUuid = L"")
+    {
+        LoadEntries();
+        LoadApplied();
+        SyncTemplateFromApplied();
+        int sel = g.selectedEntry;
+        if (!selectUuid.empty())
+        {
+            for (size_t i = 0; i < g.entries.size(); ++i)
+            {
+                if (g.entries[i].uuid == selectUuid)
+                {
+                    sel = static_cast<int>(i);
+                }
+            }
+        }
+        g.selectedEntry = std::clamp(sel, 0, static_cast<int>(g.entries.size()) - 1);
+        g.scroll = std::clamp(g.scroll, 0, MaxScroll());
+        Redraw();
     }
 
     void CommitDrag()
@@ -964,14 +1168,15 @@ namespace
         const Entry& e = g.entries[g.selectedEntry];
         const bool col = g.dragKind == 1;
         const std::vector<int> pct = g.dragPct;
+        const std::wstring uuid = e.uuid;
         g.dragKind = 0;
-        EditCustom(e.uuid, [&](json::JsonObject& layout) {
+        EditCustom(uuid, [&](json::JsonObject& layout) {
             auto info = layout.GetNamedObject(L"info");
             info.SetNamedValue(col ? L"columns-percentage" : L"rows-percentage", PctArray(pct));
             layout.SetNamedValue(L"info", info);
             return true;
         });
-        ReloadAll(e.uuid);
+        ReloadAll(uuid);
         SetStatus(L"Layout saved.");
     }
 
@@ -979,8 +1184,15 @@ namespace
     {
         g.currentMonitor = std::clamp(index, 0, static_cast<int>(g.monitors.size()) - 1);
         LoadApplied();
-        RefreshList();
-        InvalidateRect(g.window, &g.previewArea, FALSE);
+        SyncTemplateFromApplied();
+        Redraw();
+    }
+
+    void ApplyAndRefresh()
+    {
+        ApplyToMonitor();
+        LoadApplied();
+        Redraw();
     }
 
     void OnNew()
@@ -995,18 +1207,18 @@ namespace
         CreateGrid(f[0].value.empty() ? L"My grid" : f[0].value, rows, cols);
         LoadEntries();
         ReloadAll(g.entries.back().uuid);
+        g.scroll = MaxScroll();
         SetStatus(L"Created. Drag the orange dividers to resize, then Apply.");
     }
 
     void OnRename()
     {
-        if (g.selectedEntry < 0 || !g.entries[g.selectedEntry].custom)
+        if (!CanEdit())
         {
             return;
         }
         const Entry e = g.entries[g.selectedEntry];
-        std::wstring current = e.title.substr(wcslen(L"Custom: "));
-        std::vector<Field> f{ { L"Name", current } };
+        std::vector<Field> f{ { L"Name", DisplayName(e) } };
         if (!Prompt(g.window, L"Rename layout", f) || f[0].value.empty())
         {
             return;
@@ -1020,100 +1232,80 @@ namespace
 
     void OnDelete()
     {
-        if (g.selectedEntry < 0 || !g.entries[g.selectedEntry].custom)
+        if (!CanEdit())
         {
             return;
         }
         const Entry e = g.entries[g.selectedEntry];
-        if (MessageBoxW(g.window, (L"Delete \"" + e.title + L"\"?").c_str(), L"TidyTiles", MB_YESNO | MB_ICONQUESTION) != IDYES)
+        if (MessageBoxW(g.window, (L"Delete \"" + DisplayName(e) + L"\"?").c_str(), L"TidyTiles", MB_YESNO | MB_ICONQUESTION) != IDYES)
         {
             return;
         }
         DeleteCustom(e.uuid);
-        g.selectedEntry = -1;
+        g.selectedEntry = 0;
         ReloadAll();
     }
 
-    HWND Add(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id = 0, DWORD ex = 0)
+    void Activate(int hit, bool doubleClick)
     {
-        HWND c = CreateWindowExW(ex, cls, text, WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h), g.window, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(g.font), TRUE);
-        return c;
+        if (hit >= H_TILE && hit < H_MON)
+        {
+            g.selectedEntry = hit;
+            Redraw();
+            if (doubleClick)
+            {
+                ApplyAndRefresh();
+            }
+            return;
+        }
+        if (hit >= H_MON && hit < H_MON + 100)
+        {
+            SwitchMonitor(hit - H_MON);
+            return;
+        }
+        if (!HasSel())
+        {
+            return;
+        }
+        Entry& e = g.entries[g.selectedEntry];
+        switch (hit)
+        {
+        case H_ZMINUS: e.zoneCount = std::max(1, e.zoneCount - 1); Redraw(); break;
+        case H_ZPLUS: e.zoneCount = std::min(128, e.zoneCount + 1); Redraw(); break;
+        case H_SMINUS: e.spacing = std::max(0, e.spacing - 4); e.showSpacing = e.spacing > 0; Redraw(); break;
+        case H_SPLUS: e.spacing = std::min(100, e.spacing + 4); e.showSpacing = true; Redraw(); break;
+        case H_RENAME: OnRename(); break;
+        case H_DELETE: OnDelete(); break;
+        case H_APPLY: ApplyAndRefresh(); break;
+        case H_NEW: OnNew(); break;
+        }
     }
 
-    void BuildUi()
+    POINT ToLogical(LPARAM lp)
     {
-        Add(L"STATIC", L"Monitor", SS_LEFT, 12, 12, 250, 18);
-        g.monitorCombo = Add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 12, 32, 250, 200, ID_MONITOR);
-        for (const auto& m : g.monitors)
-        {
-            const std::wstring t = L"Monitor " + std::to_wstring(m.number) + L"  (" + std::to_wstring(m.width) + L" x " + std::to_wstring(m.height) + L")";
-            SendMessageW(g.monitorCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(t.c_str()));
-        }
-        SendMessageW(g.monitorCombo, CB_SETCURSEL, g.currentMonitor, 0);
-
-        Add(L"STATIC", L"Layouts   (● = in use on this monitor)", SS_LEFT, 12, 66, 250, 18);
-        g.list = Add(L"LISTBOX", L"", LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP, 12, 86, 250, 330, ID_LIST, WS_EX_CLIENTEDGE);
-        g.btnNew = Add(L"BUTTON", L"New grid...", BS_PUSHBUTTON | WS_TABSTOP, 12, 424, 120, 28, ID_NEW);
-        g.btnRename = Add(L"BUTTON", L"Rename...", BS_PUSHBUTTON | WS_TABSTOP, 142, 424, 120, 28, ID_RENAME);
-        g.btnDelete = Add(L"BUTTON", L"Delete", BS_PUSHBUTTON | WS_TABSTOP, 12, 458, 120, 28, ID_DELETE);
-
-        Add(L"STATIC", L"Zones", SS_LEFT, 280, 424, 44, 20);
-        g.zoneEdit = Add(L"EDIT", L"3", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 326, 421, 50, 24, ID_ZONES, WS_EX_CLIENTEDGE);
-        g.zoneSpin = Add(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS, 0, 0, 0, 0);
-        SendMessageW(g.zoneSpin, UDM_SETBUDDY, reinterpret_cast<WPARAM>(g.zoneEdit), 0);
-        SendMessageW(g.zoneSpin, UDM_SETRANGE32, 1, 128);
-        g.spacingCheck = Add(L"BUTTON", L"Spacing", BS_AUTOCHECKBOX | WS_TABSTOP, 400, 422, 80, 22, ID_SPACING_CHECK);
-        g.spacingEdit = Add(L"EDIT", L"16", ES_NUMBER | ES_AUTOHSCROLL | WS_TABSTOP, 484, 421, 50, 24, ID_SPACING, WS_EX_CLIENTEDGE);
-        Add(L"STATIC", L"px", SS_LEFT, 540, 424, 24, 20);
-
-        g.btnApply = Add(L"BUTTON", L"Apply to this monitor", BS_DEFPUSHBUTTON | WS_TABSTOP, 600, 418, 180, 34, ID_APPLY);
-        Add(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, 690, 458, 90, 28, IDCANCEL);
-        g.status = Add(L"STATIC", L"Select a layout, then Apply. Dividers of custom grids can be dragged.", SS_LEFT, 280, 462, 400, 22);
-
-        g.previewArea = RECT{ S(276), S(12), S(792), S(408) };
+        return POINT{ static_cast<LONG>(GET_X_LPARAM(lp) / g.scale), static_cast<LONG>(GET_Y_LPARAM(lp) / g.scale) };
     }
 
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         switch (msg)
         {
-        case WM_COMMAND:
-        {
-            const int id = LOWORD(wp), code = HIWORD(wp);
-            if (id == ID_LIST && code == LBN_SELCHANGE) { SelectEntry(static_cast<int>(SendMessageW(g.list, LB_GETCURSEL, 0, 0))); }
-            else if (id == ID_LIST && code == LBN_DBLCLK) { ApplyToMonitor(); LoadApplied(); RefreshList(); }
-            else if (id == ID_MONITOR && code == CBN_SELCHANGE) { SwitchMonitor(static_cast<int>(SendMessageW(g.monitorCombo, CB_GETCURSEL, 0, 0))); }
-            else if ((id == ID_ZONES || id == ID_SPACING) && code == EN_CHANGE && !g.updatingControls) { InvalidateRect(hwnd, &g.previewArea, FALSE); }
-            else if (id == ID_SPACING_CHECK && code == BN_CLICKED) { InvalidateRect(hwnd, &g.previewArea, FALSE); }
-            else if (id == ID_APPLY) { ApplyToMonitor(); LoadApplied(); RefreshList(); }
-            else if (id == ID_NEW) { OnNew(); }
-            else if (id == ID_RENAME) { OnRename(); }
-            else if (id == ID_DELETE) { OnDelete(); }
-            else if (id == IDCANCEL) { DestroyWindow(hwnd); }
-            return 0;
-        }
         case WM_PAINT:
         {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
-            Paint(dc);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            Paint(dc, rc);
             EndPaint(hwnd, &ps);
             return 0;
         }
         case WM_ERASEBKGND:
-        {
-            // Only erase outside the preview area (the preview is double buffered).
-            HDC dc = reinterpret_cast<HDC>(wp);
-            RECT rc;
-            GetClientRect(hwnd, &rc);
-            ExcludeClipRect(dc, g.previewArea.left, g.previewArea.top, g.previewArea.right, g.previewArea.bottom);
-            FillRect(dc, &rc, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
             return 1;
-        }
         case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
         {
-            POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            const POINT pt = ToLogical(lp);
             int kind = 0, index = 0;
             if (HitDivider(pt, kind, index))
             {
@@ -1121,28 +1313,65 @@ namespace
                 g.dragIndex = index;
                 g.dragPct = kind == 1 ? g.entries[g.selectedEntry].colPct : g.entries[g.selectedEntry].rowPct;
                 SetCapture(hwnd);
+                return 0;
+            }
+            const int hit = HitTest(pt);
+            if (hit != H_NONE)
+            {
+                Activate(hit, msg == WM_LBUTTONDBLCLK);
             }
             return 0;
         }
         case WM_MOUSEMOVE:
         {
-            POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            const POINT pt = ToLogical(lp);
+            TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+            TrackMouseEvent(&tme);
             if (g.dragKind != 0)
             {
                 DragTo(pt);
+                return 0;
             }
-            else
+            const int hit = HitTest(pt);
+            int kind = 0, index = 0;
+            const bool divider = HitDivider(pt, kind, index);
+            SetCursor(LoadCursorW(nullptr, divider ? (kind == 1 ? IDC_SIZEWE : IDC_SIZENS) : (hit != H_NONE ? IDC_HAND : IDC_ARROW)));
+            if (hit != g.hover)
             {
-                int kind = 0, index = 0;
-                SetCursor(LoadCursorW(nullptr, HitDivider(pt, kind, index) ? (kind == 1 ? IDC_SIZEWE : IDC_SIZENS) : IDC_ARROW));
+                g.hover = hit;
+                Redraw();
             }
             return 0;
         }
+        case WM_MOUSELEAVE:
+            g.hover = H_NONE;
+            Redraw();
+            return 0;
         case WM_LBUTTONUP:
             if (g.dragKind != 0)
             {
                 ReleaseCapture();
                 CommitDrag();
+            }
+            return 0;
+        case WM_MOUSEWHEEL:
+        {
+            const int next = std::clamp(g.scroll - GET_WHEEL_DELTA_WPARAM(wp) * 70 / WHEEL_DELTA, 0, MaxScroll());
+            if (next != g.scroll)
+            {
+                g.scroll = next;
+                Redraw();
+            }
+            return 0;
+        }
+        case WM_KEYDOWN:
+            if (wp == VK_ESCAPE)
+            {
+                DestroyWindow(hwnd);
+            }
+            else if (wp == VK_RETURN)
+            {
+                ApplyAndRefresh();
             }
             return 0;
         case WM_DESTROY:
@@ -1158,13 +1387,15 @@ namespace NativeEditor
 {
     int Run(HINSTANCE instance)
     {
-        INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_STANDARD_CLASSES | ICC_UPDOWN_CLASS };
-        InitCommonControlsEx(&icc);
+        ULONG_PTR gdiToken = 0;
+        gp::GdiplusStartupInput gdiInput;
+        gp::GdiplusStartup(&gdiToken, &gdiInput, nullptr);
 
         LoadMonitors();
         LoadEntries();
 
         WNDCLASSW wc{};
+        wc.style = CS_DBLCLKS;
         wc.lpfnWndProc = WndProc;
         wc.hInstance = instance;
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -1173,11 +1404,12 @@ namespace NativeEditor
         RegisterClassW(&wc);
 
         g.dpi = static_cast<int>(GetDpiForSystem());
+        g.scale = g.dpi / 96.0f;
         NONCLIENTMETRICSW ncm{ sizeof(ncm) };
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0, g.dpi);
-        g.font = CreateFontIndirectW(&ncm.lfMessageFont);
+        g.font = CreateFontIndirectW(&ncm.lfMessageFont); // used by the small input prompts
 
-        RECT rc{ 0, 0, S(804), S(500) };
+        RECT rc{ 0, 0, S(kLogicalW), S(kLogicalH) };
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g.dpi);
         const int w = rc.right - rc.left, h = rc.bottom - rc.top;
@@ -1186,14 +1418,13 @@ namespace NativeEditor
         g.window = CreateWindowExW(WS_EX_APPWINDOW, kClass, L"TidyTiles - layouts", style,
                                    target.left + (target.width - w) / 2, target.top + (target.height - h) / 2, w, h,
                                    nullptr, nullptr, instance, nullptr);
-        BuildUi();
+
         LoadApplied();
-        RefreshList();
+        SyncTemplateFromApplied();
         // Pre-select the layout in use.
         for (size_t i = 0; i < g.entries.size(); ++i)
         {
-            const Entry& e = g.entries[i];
-            if (e.uuid == g.appliedUuid && (e.custom ? g.appliedType == L"custom" : e.type == g.appliedType))
+            if (IsApplied(g.entries[i]))
             {
                 g.selectedEntry = static_cast<int>(i);
             }
@@ -1202,8 +1433,9 @@ namespace NativeEditor
         {
             g.selectedEntry = 0;
         }
-        SendMessageW(g.list, LB_SETCURSEL, g.selectedEntry, 0);
-        UpdateControlsForSelection();
+        // Scroll so that the selected row is visible.
+        const int selRow = std::max(g.selectedEntry, 0) / 3;
+        g.scroll = std::clamp(selRow >= 2 ? (selRow - 1) * (kTileH + kGap) : 0, 0, MaxScroll());
 
         // Close together with the core, and when the core asks editors to exit.
         if (g.parentPid != 0)
@@ -1230,13 +1462,11 @@ namespace NativeEditor
         MSG msg;
         while (GetMessageW(&msg, nullptr, 0, 0) > 0)
         {
-            if (!IsDialogMessageW(g.window, &msg))
-            {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
         DeleteObject(g.font);
+        gp::GdiplusShutdown(gdiToken);
         return 0;
     }
 }
