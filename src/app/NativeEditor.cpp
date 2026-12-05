@@ -638,7 +638,7 @@ namespace
         bool done = false;
     };
 
-    LRESULT CALLBACK PromptProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM)
+    LRESULT CALLBACK PromptProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         auto* st = reinterpret_cast<PromptState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         if (msg == WM_COMMAND && st)
@@ -665,7 +665,7 @@ namespace
             st->done = true;
             return 0;
         }
-        return DefWindowProcW(hwnd, msg, wp, 0);
+        return DefWindowProcW(hwnd, msg, wp, lp);
     }
 
     bool Prompt(HWND owner, const wchar_t* title, std::vector<Field>& fields)
@@ -690,6 +690,11 @@ namespace
         GetWindowRect(owner, &orc);
         HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"TidyTiles_Prompt", title, WS_POPUP | WS_CAPTION | WS_SYSMENU,
                                    (orc.left + orc.right - w) / 2, (orc.top + orc.bottom - h) / 2, w, h, owner, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!dlg)
+        {
+            Logger::error(L"Could not create the input dialog (error {})", GetLastError());
+            return false;
+        }
         SetWindowLongPtrW(dlg, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&st));
         int y = S(14);
         for (auto& f : fields)
