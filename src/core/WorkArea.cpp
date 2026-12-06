@@ -7,7 +7,7 @@
 #include "FancyZonesData/AppZoneHistory.h"
 #include "FancyZonesData/CustomLayouts.h"
 #include "ZonesOverlay.h"
-#include <common/LayoutSwatches.h>
+#include <common/LayoutColors.h>
 #include "Settings.h"
 #include <core/FancyZonesWindowProperties.h>
 #include <core/VirtualDesktop.h>
@@ -209,6 +209,32 @@ namespace
 
 namespace
 {
+    // The layout's colour: the user's choice if there is one, else the default for its place in the list.
+    LayoutSwatch SwatchForLayout(const Layout& layout)
+    {
+        using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        std::wstring key;
+        switch (layout.Type())
+        {
+        case Type::Focus: key = L"focus"; break;
+        case Type::Columns: key = L"columns"; break;
+        case Type::Rows: key = L"rows"; break;
+        case Type::Grid: key = L"grid"; break;
+        case Type::PriorityGrid: key = L"priority-grid"; break;
+        case Type::Blank: key = L"blank"; break;
+        default:
+        {
+            wchar_t buf[64]{};
+            StringFromGUID2(layout.Id(), buf, 64);
+            key = buf;
+            for (auto& c : key) c = static_cast<wchar_t>(towupper(c));
+            break;
+        }
+        }
+        const int over = LayoutColorOverride(key);
+        return over >= 0 ? LayoutSwatchAt(over) : LayoutSwatchOf(LayoutListIndex(layout));
+    }
+
     std::wstring LayoutDisplayName(const Layout& layout)
     {
         using Type = FancyZonesDataTypes::ZoneSetLayoutType;
@@ -237,7 +263,8 @@ void WorkArea::ShowZones(const ZoneIndexSet& highlight, HWND draggedWindow/* = n
     if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(draggedWindow);
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)), LayoutDisplayName(*m_layout));
+        const LayoutSwatch swatch = SwatchForLayout(*m_layout);
+        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &swatch, LayoutDisplayName(*m_layout));
         m_zonesOverlay->Show();
     }
 }
@@ -255,7 +282,8 @@ void WorkArea::FlashZones()
     if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(nullptr);
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)), LayoutDisplayName(*m_layout));
+        const LayoutSwatch swatch = SwatchForLayout(*m_layout);
+        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &swatch, LayoutDisplayName(*m_layout));
         m_zonesOverlay->Flash();
     }
 }

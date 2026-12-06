@@ -23,7 +23,7 @@ using std::max;
 #include <common/utils/json.h>
 #include <common/utils/EventWaiter.h>
 #include <common/interop/shared_constants.h>
-#include <common/LayoutSwatches.h>
+#include <common/LayoutColors.h>
 #include <common/logger/logger.h>
 #include <core/LayoutConfigurator.h>
 
@@ -249,6 +249,8 @@ namespace
         }
     }
 
+    void LoadColorOverrides();
+
     void LoadEntries()
     {
         g.entries.clear();
@@ -344,6 +346,7 @@ namespace
         {
             Logger::error(L"Failed to parse custom-layouts.json");
         }
+        LoadColorOverrides();
     }
 
     bool SameDevice(const json::JsonObject& dev, const Monitor& m)
@@ -785,8 +788,37 @@ namespace
     };
 
     using Swatch = LayoutSwatch;
+    // Per-layout colour choices (key = uuid, or the template type), cached from layout-colors.json.
+    std::map<std::wstring, int> gColorOverrides;
+
+    std::wstring ColorKey(const Entry& e)
+    {
+        return e.custom ? e.uuid : e.type;
+    }
+
+    void LoadColorOverrides()
+    {
+        gColorOverrides.clear();
+        for (const Entry& e : g.entries)
+        {
+            const int o = LayoutColorOverride(ColorKey(e));
+            if (o >= 0)
+            {
+                gColorOverrides[ColorKey(e)] = o;
+            }
+        }
+    }
+
     const Swatch& SwatchOf(int entryIndex)
     {
+        if (entryIndex >= 0 && entryIndex < static_cast<int>(g.entries.size()))
+        {
+            const auto it = gColorOverrides.find(ColorKey(g.entries[entryIndex]));
+            if (it != gColorOverrides.end())
+            {
+                return LayoutSwatchAt(it->second);
+            }
+        }
         return LayoutSwatchOf(entryIndex);
     }
 
@@ -2017,10 +2049,121 @@ namespace
         return POINT{ static_cast<LONG>((GET_X_LPARAM(lp) - g.offX) / g.scale), static_cast<LONG>((GET_Y_LPARAM(lp) - g.offY) / g.scale) };
     }
 
+    std::wstring DuplicateCustom(const std::wstring& uuid)
+    {
+        auto root = LoadObject(Cfg(L"custom-layouts.json"));
+        json::JsonArray list = root.HasKey(L"custom-layouts") ? root.GetNamedArray(L"custom-layouts") : json::JsonArray{};
+        for (uint32_t i = 0; i < list.Size(); ++i)
+        {
+            auto o = list.GetObjectAt(i);
+            if (Str(o, L"uuid") == uuid)
+            {
+                json::JsonObject copy = json::JsonObject::Parse(o.Stringify());
+                const std::wstring id = NewGuid();
+                copy.SetNamedValue(L"uuid", json::value(std::wstring_view(id)));
+                copy.SetNamedValue(L"name", json::value(std::wstring_view(Str(o, L"name") + L" copy")));
+                list.Append(copy);
+                root.SetNamedValue(L"custom-layouts", list);
+                SaveObject(Cfg(L"custom-layouts.json"), root);
+                return id;
+            }
+        }
+        return L"";
+    }
+
+    // Right-click menu of a layout card.
+    void OnCardMenu(int entryIndex, POINT screenPt)
+    {
+        g.selectedEntry = entryIndex;
+        EnsureSelectedVisible();
+        Redraw();
+        UpdateWindow(g.window);
+        const Entry e = g.entries[entryIndex];
+        const bool custom = e.custom;
+
+        enum { C_APPLY = 1, C_EDIT, C_RENAME, C_DUP, C_DELETE, C_COLOR_DEFAULT = 50, C_COLOR = 100 };
+        HMENU menu = CreatePopupMenu();
+        HMENU colors = CreatePopupMenu();
+        std::vector<HBITMAP> bitmaps;
+
+        const int current = [&] {
+            const auto it = gColorOverrides.find(ColorKey(e));
+            return it == gColorOverrides.end() ? -1 : it->second;
+        }();
+        AppendMenuW(colors, MF_STRING | (current < 0 ? MF_CHECKED : 0), C_COLOR_DEFAULT, L"Default");
+        AppendMenuW(colors, MF_SEPARATOR, 0, nullptr);
+        HDC screen = GetDC(nullptr);
+        for (int i = 0; i < LayoutSwatchCount; ++i)
+        {
+            const LayoutSwatch& sw = LayoutSwatchAt(i);
+            HDC mem = CreateCompatibleDC(screen);
+            HBITMAP bmp = CreateCompatibleBitmap(screen, 16, 16);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            HBRUSH br = CreateSolidBrush(RGB(sw.r, sw.g, sw.b));
+            RECT r{ 0, 0, 16, 16 };
+            FillRect(mem, &r, br);
+            FrameRect(mem, &r, static_cast<HBRUSH>(GetStockObject(GRAY_BRUSH)));
+            DeleteObject(br);
+            SelectObject(mem, old);
+            DeleteDC(mem);
+            bitmaps.push_back(bmp);
+            MENUITEMINFOW mi{ sizeof(mi) };
+            mi.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP | MIIM_STATE;
+            mi.wID = C_COLOR + i;
+            mi.dwTypeData = const_cast<LPWSTR>(LayoutSwatchName(i));
+            mi.hbmpItem = bmp;
+            mi.fState = current == i ? MFS_CHECKED : MFS_UNCHECKED;
+            InsertMenuItemW(colors, static_cast<UINT>(-1), TRUE, &mi);
+        }
+        ReleaseDC(nullptr, screen);
+
+        const Monitor& m = g.monitors[g.currentMonitor];
+        AppendMenuW(menu, MF_STRING, C_APPLY, (L"Apply to monitor " + std::to_wstring(m.number)).c_str());
+        AppendMenuW(menu, MF_STRING, C_EDIT, L"Edit grid");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_RENAME, L"Rename...");
+        AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_DUP, L"Duplicate");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colors), L"Change color");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_DELETE, L"Delete grid");
+
+        const int cmd = static_cast<int>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, g.window, nullptr));
+        DestroyMenu(menu); // also destroys the submenu
+        for (HBITMAP b : bitmaps) DeleteObject(b);
+
+        if (cmd == C_APPLY) ApplyAndRefresh();
+        else if (cmd == C_EDIT) OnEditGrid();
+        else if (cmd == C_RENAME) OnRename();
+        else if (cmd == C_DELETE) OnDelete();
+        else if (cmd == C_DUP)
+        {
+            const std::wstring id = DuplicateCustom(e.uuid);
+            if (!id.empty()) ReloadAll(id);
+        }
+        else if (cmd == C_COLOR_DEFAULT || (cmd >= C_COLOR && cmd < C_COLOR + LayoutSwatchCount))
+        {
+            const int idx = cmd == C_COLOR_DEFAULT ? -1 : cmd - C_COLOR;
+            SetLayoutColorOverride(ColorKey(e), idx);
+            if (idx < 0) gColorOverrides.erase(ColorKey(e)); else gColorOverrides[ColorKey(e)] = idx;
+            Redraw();
+        }
+    }
+
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         switch (msg)
         {
+        case WM_RBUTTONUP:
+        {
+            const int hit = HitTest(ToLogical(lp));
+            if (hit >= H_TILE && hit < H_MON)
+            {
+                POINT sp{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                ClientToScreen(hwnd, &sp);
+                OnCardMenu(hit, sp);
+            }
+            return 0;
+        }
         case WM_PAINT:
         {
             PAINTSTRUCT ps;
