@@ -127,7 +127,7 @@ bool Layout::Init(const FancyZonesUtils::Rect& workArea, HMONITOR monitor) noexc
         return false;
     }
 
-    auto spacing = m_data.showSpacing ? m_data.spacing : 0; 
+    const int spacing = 0; // no spacing option: zones follow the grid lines exactly (also for older saved layouts)
 
     switch (m_data.type)
     {
