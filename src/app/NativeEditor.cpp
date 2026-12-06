@@ -1097,7 +1097,21 @@ namespace
     void Text(gp::Graphics& G, const std::wstring& s, float size, bool bold, gp::Color c, const RECT& rc,
               gp::StringAlignment ha = gp::StringAlignmentCenter, gp::StringAlignment va = gp::StringAlignmentCenter)
     {
-        Text(G, s, size, bold, c, static_cast<float>(rc.left), static_cast<float>(rc.top), static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), ha, va);
+        // All text is upper case / digits, so its visual centre sits above the middle of the line box
+        // (no descenders). Nudge it down so labels look centred inside their buttons.
+        float dy = 0.f;
+        if (va == gp::StringAlignmentCenter)
+        {
+            gp::Font font(UiFont(), size, gp::FontStyleBold, gp::UnitPixel);
+            gp::FontFamily fam;
+            font.GetFamily(&fam);
+            const float em = static_cast<float>(fam.GetEmHeight(gp::FontStyleBold));
+            const float asc = fam.GetCellAscent(gp::FontStyleBold) * size / em;
+            const float desc = fam.GetCellDescent(gp::FontStyleBold) * size / em;
+            dy = (asc + desc) / 2.f - (asc - 0.36f * size);
+            if (dy < 0.f) dy = 0.f;
+        }
+        Text(G, s, size, bold, c, static_cast<float>(rc.left), static_cast<float>(rc.top) + dy, static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), ha, va);
     }
 
     const gp::Color kInk(255, 23, 23, 23), kPaper(255, 236, 236, 234), kWhite(255, 255, 255, 255), kBtn(255, 222, 222, 222), kBtnHover(255, 200, 200, 200),
