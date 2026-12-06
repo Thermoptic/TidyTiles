@@ -338,10 +338,13 @@ ZonesOverlay::RenderResult ZonesOverlay::Render()
             borderBrush->Release();
         }
 
-        std::wstring idStr = std::to_wstring(drawableRect.id + 1);
-
-        if (drawableRect.showText)
+        if (drawableRect.showText && drawableRect.tinted && writeFactory)
         {
+            DrawSwatchText(writeFactory, drawableRect);
+        }
+        else if (drawableRect.showText)
+        {
+            std::wstring idStr = std::to_wstring(drawableRect.id + 1);
             ID2D1SolidColorBrush* textBrush = nullptr;
             m_renderTarget->CreateSolidColorBrush(drawableRect.textColor, &textBrush);
 
@@ -358,7 +361,6 @@ ZonesOverlay::RenderResult ZonesOverlay::Render()
             }
         }
     }
-
     if (textFormat)
     {
         textFormat->Release();
@@ -718,11 +720,99 @@ void ZonesOverlay::Flash()
     m_cv.notify_all();
 }
 
+// Swatch-card text for a zone: number in the corner, the layout name running up the side, HEX at the bottom.
+// Everything scales with the zone's size; parts that do not fit are left out.
+void ZonesOverlay::DrawSwatchText(IDWriteFactory* factory, const DrawableRect& zone)
+{
+    const float w = zone.rect.right - zone.rect.left;
+    const float h = zone.rect.bottom - zone.rect.top;
+    const float shortSide = (std::min)(w, h);
+    if (shortSide < 40.f)
+    {
+        return;
+    }
+
+    ID2D1SolidColorBrush* brush = nullptr;
+    m_renderTarget->CreateSolidColorBrush(zone.textColor, &brush);
+    if (!brush)
+    {
+        return;
+    }
+
+    auto makeFormat = [&](float size, DWRITE_FONT_WEIGHT weight) {
+        IDWriteTextFormat* f = nullptr;
+        factory->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, L"en-US", &f);
+        if (f)
+        {
+            f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        }
+        return f;
+    };
+
+    const float pad = std::clamp(shortSide * 0.07f, 8.f, 26.f);
+    const float numSize = std::clamp(shortSide * 0.075f, 12.f, 30.f);
+    const float hexSize = std::clamp(shortSide * 0.05f, 9.f, 16.f);
+    const float x = zone.rect.left + pad;
+
+    // number, top left: "01"
+    wchar_t num[16];
+    swprintf_s(num, L"%02u", static_cast<unsigned>(zone.id + 1));
+    if (auto f = makeFormat(numSize, DWRITE_FONT_WEIGHT_NORMAL))
+    {
+        m_renderTarget->DrawTextW(num, static_cast<UINT32>(wcslen(num)), f, D2D1::RectF(x, zone.rect.top + pad, zone.rect.right - pad, zone.rect.top + pad + numSize * 1.5f), brush);
+        f->Release();
+    }
+
+    // HEX, bottom left (needs some room)
+    float hexBlock = 0.f;
+    if (!zone.hex.empty() && w >= 90.f && h >= 160.f)
+    {
+        hexBlock = hexSize * 2.9f;
+        const float top = zone.rect.bottom - pad - hexBlock;
+        if (auto fb = makeFormat(hexSize, DWRITE_FONT_WEIGHT_BOLD))
+        {
+            m_renderTarget->DrawTextW(L"HEX", 3, fb, D2D1::RectF(x, top, zone.rect.right - pad, top + hexSize * 1.5f), brush);
+            fb->Release();
+        }
+        if (auto fr = makeFormat(hexSize, DWRITE_FONT_WEIGHT_NORMAL))
+        {
+            m_renderTarget->DrawTextW(zone.hex.c_str(), static_cast<UINT32>(zone.hex.size()), fr, D2D1::RectF(x, top + hexSize * 1.4f, zone.rect.right - pad, top + hexSize * 2.9f), brush);
+            fr->Release();
+        }
+    }
+
+    // layout name, rotated to read bottom to top, above the HEX block
+    if (!zone.layoutName.empty() && h >= 140.f)
+    {
+        const float avail = h - pad * 2.f - numSize * 2.f - hexBlock - (hexBlock > 0.f ? pad * 0.6f : 0.f);
+        float size = std::clamp(w * 0.28f, 14.f, 96.f);
+        size = (std::min)(size, avail / (static_cast<float>(zone.layoutName.size()) * 0.5f));
+        size = (std::min)(size, w - pad * 2.f);
+        if (size >= 12.f && avail > size)
+        {
+            if (auto f = makeFormat(size, DWRITE_FONT_WEIGHT_LIGHT))
+            {
+                const float baseY = zone.rect.bottom - pad - hexBlock - (hexBlock > 0.f ? pad * 0.6f : 0.f);
+                D2D1_MATRIX_3X2_F old;
+                m_renderTarget->GetTransform(&old);
+                m_renderTarget->SetTransform(D2D1::Matrix3x2F::Rotation(-90.f, D2D1::Point2F(x, baseY)) * old);
+                m_renderTarget->DrawTextW(zone.layoutName.c_str(), static_cast<UINT32>(zone.layoutName.size()), f, D2D1::RectF(x, baseY, x + avail, baseY + size * 1.4f), brush);
+                m_renderTarget->SetTransform(old);
+                f->Release();
+            }
+        }
+    }
+
+    brush->Release();
+}
 void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                                      const ZoneIndexSet& highlightZones,
                                      const Colors::ZoneColors& colors,
                                      const bool showZoneText,
-                                     const LayoutSwatch* swatch)
+                                     const LayoutSwatch* swatch,
+                                     const std::wstring& layoutName)
 {
     std::unique_lock lock(m_mutex);
 
@@ -751,6 +841,14 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
         numberColor = swatch->darkText ? D2D1::ColorF(0.09f, 0.09f, 0.09f, 1.f) : D2D1::ColorF(1.f, 1.f, 1.f, 1.f);
     }
 
+    std::wstring hexText;
+    if (swatch)
+    {
+        wchar_t buf[16];
+        swprintf_s(buf, L"#%02X%02X%02X", swatch->r, swatch->g, swatch->b);
+        hexText = buf;
+    }
+
     std::vector<bool> isHighlighted(zones.size() + 1, false);
     for (ZoneIndex x : highlightZones)
     {
@@ -769,6 +867,8 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                 .textColor = numberColor,
                 .id = zone.Id(),
                 .showText = showZoneText,
+                .layoutName = layoutName,
+                .hex = hexText,
                 .tinted = swatch != nullptr
             };
 
@@ -788,6 +888,8 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                 .textColor = numberColor,
                 .id = zone.Id(),
                 .showText = showZoneText,
+                .layoutName = layoutName,
+                .hex = hexText,
                 .tinted = swatch != nullptr
             };
 

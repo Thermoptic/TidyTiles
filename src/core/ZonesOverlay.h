@@ -26,6 +26,8 @@ class ZonesOverlay
         D2D1_COLOR_F textColor;
         ZoneIndex id;
         bool showText;
+        std::wstring layoutName;
+        std::wstring hex;
         bool tinted = false; // layout colour laid over the desktop like a multiply: darken, then colour
     };
 
@@ -84,6 +86,7 @@ class ZonesOverlay
     static D2D1_RECT_F ConvertRect(RECT rect);
     static D2D1_RECT_F OffsetRect(D2D1_RECT_F rect, float x, float y);
     RenderResult Render();
+    void DrawSwatchText(IDWriteFactory* factory, const DrawableRect& zone);
     void RenderLoop();
 
     std::atomic<bool> m_shouldRender = false;
@@ -111,7 +114,8 @@ public:
                            const ZoneIndexSet& highlightZones,
                            const Colors::ZoneColors& colors,
                            const bool showZoneText,
-                           const LayoutSwatch* swatch = nullptr);
+                           const LayoutSwatch* swatch = nullptr,
+                           const std::wstring& layoutName = L"");
     void ShowLayoutName(const std::wstring& text, const LayoutNameLabelOptions& options);
     void DrawMonitorRotationPreview(const std::vector<RECT>& windowRects, size_t monitorNumber, std::optional<bool> reverse, bool animateRotation);
 };

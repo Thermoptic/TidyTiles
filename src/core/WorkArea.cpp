@@ -207,12 +207,37 @@ namespace
     }
 }
 
+namespace
+{
+    std::wstring LayoutDisplayName(const Layout& layout)
+    {
+        using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        switch (layout.Type())
+        {
+        case Type::Focus: return L"focus";
+        case Type::Columns: return L"columns";
+        case Type::Rows: return L"rows";
+        case Type::Grid: return L"grid";
+        case Type::PriorityGrid: return L"priority grid";
+        case Type::Blank: return L"no zones";
+        default: break;
+        }
+        if (auto data = CustomLayouts::instance().GetCustomLayoutData(layout.Id()); data.has_value())
+        {
+            std::wstring n = data->name;
+            for (auto& c : n) c = static_cast<wchar_t>(towlower(c));
+            return n;
+        }
+        return L"";
+    }
+}
+
 void WorkArea::ShowZones(const ZoneIndexSet& highlight, HWND draggedWindow/* = nullptr*/)
 {
     if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(draggedWindow);
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)));
+        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), highlight, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)), LayoutDisplayName(*m_layout));
         m_zonesOverlay->Show();
     }
 }
@@ -230,7 +255,7 @@ void WorkArea::FlashZones()
     if (m_layout && Overlay())
     {
         SetWorkAreaWindowAsTopmost(nullptr);
-        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)));
+        m_zonesOverlay->DrawActiveZoneSet(m_layout->Zones(), {}, Colors::GetZoneColors(), FancyZonesSettings::settings().showZoneNumber, &LayoutSwatchOf(LayoutListIndex(*m_layout)), LayoutDisplayName(*m_layout));
         m_zonesOverlay->Flash();
     }
 }
