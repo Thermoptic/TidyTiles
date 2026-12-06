@@ -245,3 +245,19 @@ void WindowMouseSnap::ResetWindowTransparency()
         m_windowProperties.transparencySet = !reset;
     }
 }
+
+void WindowMouseSnap::RedrawZones(POINT const& ptScreen)
+{
+    if (!m_snappingMode || !m_currentWorkArea)
+    {
+        return;
+    }
+
+    // MoveSizeUpdate only repaints when the highlighted zones change, which is not the case when the
+    // layout was just replaced and the cursor still hits "the same" zone (or none): the overlay would
+    // keep showing the previous layout.
+    POINT ptClient = ptScreen;
+    MapWindowPoints(nullptr, m_currentWorkArea->GetWorkAreaWindow(), &ptClient, 1);
+    m_highlightedZones.Update(m_currentWorkArea->GetLayout().get(), ptClient, false);
+    m_currentWorkArea->ShowZones(m_highlightedZones.Zones(), m_window);
+}

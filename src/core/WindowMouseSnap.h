@@ -16,6 +16,7 @@ public:
 
     bool MoveSizeStart(HMONITOR monitor, bool isSnapping);
     void MoveSizeUpdate(HMONITOR monitor, POINT const& ptScreen, bool isSnapping, bool isSelectManyZonesState);
+    void RedrawZones(POINT const& ptScreen); // repaint the shown zones even when the highlight did not change (layout switched mid-drag)
     void MoveSizeEnd();
     void Abort();
 

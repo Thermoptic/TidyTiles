@@ -1870,6 +1870,8 @@ void FancyZones::SwitchLayout(WorkArea* workArea, const LayoutData& layout) noex
         {
             MoveSizeUpdate(monitor, ptScreen);
         }
+        // the highlight may be unchanged although the layout is not: repaint explicitly
+        m_windowMouseSnapper->RedrawZones(ptScreen);
     }
 
     FlashZones();
