@@ -19,6 +19,16 @@ with its own editor, built into a single ~1 MB exe.
   or a synced folder and leaves nothing behind.
 - **Light.** Native C++, no runtime to install, no telemetry, ~0.00 s CPU when idle.
 
+## Small, light and portable
+
+| | |
+|---|---|
+| **Size** | `TidyTiles.exe` is **about 1.25 MB (1,278 KB)**; the download zip is about **0.6 MB (≈ 600 KB)**. One exe, nothing else to install. |
+| **Memory** | About **10 MB** of RAM in Task Manager when idle (tray process ~9 MB, zone engine under 1 MB after trimming). Including memory Windows can page out, the engine commits ~49 MB. The editor adds ~12 MB, only while it is open. |
+| **CPU** | **0.00 s** per 10 seconds when idle. It only does work while you drag a window or have the editor open. |
+| **Portable** | Run it from any folder, a USB stick or a synced drive. Every setting, layout and log is a JSON file in `config\` next to the exe. Nothing goes to `%APPDATA%`, `%LOCALAPPDATA%` or the registry (except one `Run` value if you tick *Start with Windows*). Delete the folder and it is gone. |
+| **No dependencies** | Native C++, statically linked. No .NET, no VC++ redistributable, no telemetry. |
+
 ## Key features
 
 | Feature | What it does |
@@ -86,18 +96,18 @@ powershell -ExecutionPolicy Bypass -File tools\measure.ps1     # folder size + i
 ```
 `.github/workflows/release.yml` does the same on GitHub.
 
-### Measured (v0.1.0, Windows 10 22H2, x64, one 1080p-class monitor, idle, no PowerToys zones active)
+### Measured (v0.2.1, Windows 10 22H2, x64, one 1080p-class monitor, idle, no PowerToys zones active)
 | | |
 |---|---|
-| Zip | 0.5 MB |
-| Unpacked | 1.1 MB |
+| Zip | 0.6 MB |
+| `TidyTiles.exe` | 1.25 MB (1,278 KB) |
 | Native editor (only while open) | ~12 MB working set |
 | Tray process | working set 9.3 MB, private 2.1 MB |
-| Zone engine | working set ~0.4 MB after trim, **private/committed 47.6 MB** |
+| Zone engine | working set ~0.4 MB after trim, **private/committed 48.9 MB** |
 | Idle CPU | 0.00 s per 10 s |
 
 The zone engine trims its working set 3 s after start and then once a minute, so Task Manager shows a very small value at idle;
-the committed private memory (~48 MB: WinRT, WMI monitor lookup, Direct2D/DWM runtime) is what is left and can be paged out.
+the committed private memory (~49 MB: WinRT, WMI monitor lookup, Direct2D/DWM runtime) is what is left and can be paged out.
 Zone overlays (Direct2D) are created on the first drag instead of at start.
 
 ## License
