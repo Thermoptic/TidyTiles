@@ -2411,6 +2411,7 @@ namespace
                 auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
                 mm->ptMaxPosition = POINT{ mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top };
                 mm->ptMaxSize = POINT{ mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top };
+                mm->ptMinTrackSize = POINT{ S(720), S(480) };
             }
             return 0;
         }
@@ -2418,6 +2419,22 @@ namespace
         {
             // No title bar: dragging an empty spot moves the window.
             POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (!IsZoomed(hwnd))
+            {
+                // resize handles along the edges and corners of the borderless window
+                RECT wr;
+                GetWindowRect(hwnd, &wr);
+                const int b = std::max(6, S(6));
+                const bool l = pt.x < wr.left + b, r = pt.x >= wr.right - b, t = pt.y < wr.top + b, bt = pt.y >= wr.bottom - b;
+                if (t && l) return HTTOPLEFT;
+                if (t && r) return HTTOPRIGHT;
+                if (bt && l) return HTBOTTOMLEFT;
+                if (bt && r) return HTBOTTOMRIGHT;
+                if (l) return HTLEFT;
+                if (r) return HTRIGHT;
+                if (t) return HTTOP;
+                if (bt) return HTBOTTOM;
+            }
             ScreenToClient(hwnd, &pt);
             const POINT lg{ static_cast<LONG>((pt.x - g.offX) / g.scale), static_cast<LONG>((pt.y - g.offY) / g.scale) };
             int kind = 0, index = 0;
