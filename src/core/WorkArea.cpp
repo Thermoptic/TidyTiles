@@ -254,7 +254,7 @@ namespace
         if (key)
         {
             std::wstring n = layoutmeta::Name(key);
-            if (n.empty()) return fallback;
+            if (n.empty()) n = fallback;
             for (auto& c : n) c = static_cast<wchar_t>(towupper(c));
             return n;
         }
