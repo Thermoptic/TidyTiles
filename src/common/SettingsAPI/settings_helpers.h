@@ -11,10 +11,10 @@ namespace PTSettingsHelper
     constexpr inline const wchar_t* log_settings_filename = L"log_settings.json";
 
     // Root of all persistent data: "<folder of the exe>\config".
-    // Falls back to "%LOCALAPPDATA%\TidyTiles" when that folder is not writable.
+    // Never anywhere else (no %LOCALAPPDATA% fallback), so the app stays fully portable.
     std::wstring get_root_save_folder_location();
 
-    // True when the portable folder next to the exe could not be used.
+    // True when that folder is not writable (settings cannot be saved).
     bool is_using_fallback_location();
 
     // All files live flat in the root folder. The key is kept for API compatibility.

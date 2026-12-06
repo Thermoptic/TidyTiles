@@ -34,26 +34,9 @@ namespace PTSettingsHelper
             wchar_t exe[MAX_PATH];
             DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
             std::filesystem::path portable = std::filesystem::path(std::wstring(exe, len)).parent_path() / L"config";
-            if (is_writable_dir(portable))
-            {
-                return portable.wstring();
-            }
-
-            g_fallback = true;
-            PWSTR local_app_path = nullptr;
-            std::filesystem::path fallback;
-            if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local_app_path)))
-            {
-                fallback = std::filesystem::path(local_app_path) / L"TidyTiles";
-                CoTaskMemFree(local_app_path);
-            }
-            else
-            {
-                fallback = std::filesystem::temp_directory_path() / L"TidyTiles";
-            }
-            std::error_code ec;
-            std::filesystem::create_directories(fallback, ec);
-            return fallback.wstring();
+            // Always next to the exe, never anywhere else: the app is fully portable.
+            g_fallback = !is_writable_dir(portable); // true = read-only location, settings can't be saved
+            return portable.wstring();
         }
     }
 

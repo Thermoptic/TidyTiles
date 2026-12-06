@@ -4,8 +4,8 @@ A small, portable window-zone manager for Windows 10/11 — a standalone fork of
 [PowerToys FancyZones](https://github.com/microsoft/PowerToys/tree/main/src/modules/fancyzones)
 (forked from tag `v0.102.3290`).
 
-- **Portable:** no installer, no registry use unless you enable "Start with Windows", no `%LOCALAPPDATA%` use. All data lives in `config\` next to the exe
-  (falls back to `%LOCALAPPDATA%\TidyTiles` only if that folder is read-only).
+- **Portable:** no installer, no registry use unless you enable "Start with Windows", no `%LOCALAPPDATA%` use. All settings, layouts and logs live in `config\` next to the exe,
+  nowhere else (there is no `%LOCALAPPDATA%` fallback; keep the folder writable).
 - **Light:** native C++ core, statically linked CRT (no redistributables needed), no telemetry.
 - **Side by side with PowerToys:** all mutex/event names are different. Note that both programs register the same
   default editor hotkey (Win+`) and both react to window dragging, so don't run both with zones enabled at once.

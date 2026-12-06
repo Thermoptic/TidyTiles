@@ -140,7 +140,7 @@ namespace
 
         if (PTSettingsHelper::is_using_fallback_location())
         {
-            Logger::warn(L"Folder next to the exe is read-only; settings are stored in the fallback location: {}", PTSettingsHelper::get_root_save_folder_location());
+            Logger::warn(L"The config folder next to the exe is not writable, settings cannot be saved: {}", PTSettingsHelper::get_root_save_folder_location());
         }
 
         Supervisor::Options options;
