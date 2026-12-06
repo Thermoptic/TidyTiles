@@ -9,6 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write # needed to create the release and attach the zips
+
 jobs:
   package:
     runs-on: windows-2022
@@ -43,3 +46,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: out/dist/*.zip
+          generate_release_notes: true
