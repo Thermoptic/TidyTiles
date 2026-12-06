@@ -24,6 +24,7 @@ using std::max;
 #include <common/utils/EventWaiter.h>
 #include <common/interop/shared_constants.h>
 #include <common/LayoutColors.h>
+#include <common/CanvasSpacing.h>
 #include <common/LayoutMeta.h>
 #include <common/logger/logger.h>
 #include <core/LayoutConfigurator.h>
@@ -347,6 +348,8 @@ namespace
                     {
                         e.refW = Num(info, L"ref-width", 1);
                         e.refH = Num(info, L"ref-height", 1);
+                        e.showSpacing = Bool(info, L"show-spacing", false); // off until the user turns it on
+                        e.spacing = Num(info, L"spacing", 16);
                         for (auto z : info.GetNamedArray(L"zones"))
                         {
                             auto zo = z.GetObjectW();
@@ -432,6 +435,12 @@ namespace
         return r;
     }
 
+    // A drawn (canvas) layout whose zones tile the whole area: only then spacing can be used.
+    bool CanvasFills(const Entry& e)
+    {
+        return e.custom && !e.isGrid && canvasgap::FillsArea(e.canvasZones, e.refW, e.refH);
+    }
+
     // Zone rectangles of an entry in work-area pixel coordinates (0,0 = top-left).
     std::vector<RECT> ZoneRects(const Entry& e, int W, int H, int spacing, bool useDragPct = false)
     {
@@ -461,6 +470,10 @@ namespace
             for (const auto& z : e.canvasZones)
             {
                 out.push_back(RECT{ z.left * W / e.refW, z.top * H / e.refH, z.right * W / e.refW, z.bottom * H / e.refH });
+            }
+            if (spacing > 0 && CanvasFills(e))
+            {
+                canvasgap::Apply(out, spacing);
             }
             return out;
         }
@@ -989,7 +1002,19 @@ namespace
     bool HasSel() { return g.selectedEntry >= 0 && g.selectedEntry < static_cast<int>(g.entries.size()); }
     bool IsTemplate() { return HasSel() && !g.entries[g.selectedEntry].custom; }
     bool CanCount() { return IsTemplate() && g.entries[g.selectedEntry].type != L"blank"; }
-    bool CanSpace() { return IsTemplate() && g.entries[g.selectedEntry].type != L"blank" && g.entries[g.selectedEntry].type != L"focus"; }
+    bool CanSpace()
+    {
+        if (!HasSel())
+        {
+            return false;
+        }
+        const Entry& e = g.entries[g.selectedEntry];
+        if (e.custom)
+        {
+            return e.isGrid || CanvasFills(e); // drawn layouts: only when the zones fill the whole area
+        }
+        return e.type != L"blank" && e.type != L"focus";
+    }
     bool CanEdit() { return HasSel(); } // rename / delete: built-in layouts are renamed and hidden instead
 
     std::wstring DisplayName(const Entry& e)
@@ -1832,6 +1857,8 @@ namespace
             std::wstring name, uuid;
             std::wstring replaceType; // built-in template this edit replaces (hidden on save)
             int replaceColor = -1;    // palette index the replacement inherits
+            bool showSpacing = false; // kept from the layout being edited
+            int spacing = 16;
             int sensitivity = 20;
             bool done = false, saved = false;
             int dragMode = 0; // 0 none, 1 move, 2 resize
@@ -2037,6 +2064,8 @@ namespace
             info.SetNamedValue(L"ref-height", json::value(d.ah));
             info.SetNamedValue(L"zones", zl);
             info.SetNamedValue(L"sensitivity-radius", json::value(d.sensitivity));
+            info.SetNamedValue(L"show-spacing", json::value(d.showSpacing));
+            info.SetNamedValue(L"spacing", json::value(d.spacing));
             json::JsonObject layout;
             layout.SetNamedValue(L"uuid", json::value(std::wstring_view(d.uuid)));
             layout.SetNamedValue(L"name", json::value(std::wstring_view(d.name)));
@@ -2281,6 +2310,8 @@ namespace
         d.u = g.dpi / 96.f;
         d.sw = SwatchOf(g.selectedEntry);
         d.sensitivity = e.sensitivity;
+        d.showSpacing = e.showSpacing;
+        d.spacing = e.spacing;
         d.uuid = e.custom ? e.uuid : NewGuid();
         d.name = DisplayName(e);
         if (!e.custom)
@@ -2365,6 +2396,45 @@ namespace
         }
     }
 
+    // SPACING stepper: 4 px per click; off at 0. Custom layouts keep it in their own JSON.
+    void StepSpacing(Entry& e, bool plus)
+    {
+        if (plus)
+        {
+            if (!e.showSpacing || e.spacing <= 0)
+            {
+                e.showSpacing = true;
+                if (e.spacing <= 0) e.spacing = 4;
+            }
+            else
+            {
+                e.spacing = std::min(100, e.spacing + 4);
+            }
+        }
+        else
+        {
+            if (!e.showSpacing)
+            {
+                return;
+            }
+            e.spacing = std::max(0, e.spacing - 4);
+            e.showSpacing = e.spacing > 0;
+        }
+        if (e.custom)
+        {
+            const bool show = e.showSpacing;
+            const int sp = e.spacing;
+            EditCustom(e.uuid, [&](json::JsonObject& layout) {
+                auto info = layout.GetNamedObject(L"info");
+                info.SetNamedValue(L"show-spacing", json::value(show));
+                info.SetNamedValue(L"spacing", json::value(sp));
+                layout.SetNamedValue(L"info", info);
+                return true;
+            });
+        }
+        Redraw();
+    }
+
     void Activate(int hit, bool doubleClick)
     {
         if (hit >= H_TILE && hit < H_MON)
@@ -2421,8 +2491,8 @@ namespace
         {
         case H_ZMINUS: e.zoneCount = std::max(1, e.zoneCount - 1); Redraw(); break;
         case H_ZPLUS: e.zoneCount = std::min(128, e.zoneCount + 1); Redraw(); break;
-        case H_SMINUS: e.spacing = std::max(0, e.spacing - 4); e.showSpacing = e.spacing > 0; Redraw(); break;
-        case H_SPLUS: e.spacing = std::min(100, e.spacing + 4); e.showSpacing = true; Redraw(); break;
+        case H_SMINUS: StepSpacing(e, false); break;
+        case H_SPLUS: StepSpacing(e, true); break;
         case H_EDITGRID: OnEditGrid(); break;
         case H_RENAME: OnRename(); break;
         case H_DELETE: OnDelete(); break;

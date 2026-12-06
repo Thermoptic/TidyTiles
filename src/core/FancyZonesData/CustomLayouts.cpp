@@ -46,6 +46,8 @@ namespace JsonUtils
                 }
 
                 info.sensitivityRadius = static_cast<int>(infoJson.GetNamedNumber(NonLocalizable::CustomLayoutsIds::SensitivityRadiusID, DefaultValues::SensitivityRadius));
+                info.showSpacing = infoJson.GetNamedBoolean(NonLocalizable::CustomLayoutsIds::ShowSpacingID, false);
+                info.spacing = static_cast<int>(infoJson.GetNamedNumber(NonLocalizable::CustomLayoutsIds::SpacingID, 0));
                 return info;
             }
             catch (const winrt::hresult_error&)
@@ -257,6 +259,8 @@ std::optional<LayoutData> CustomLayouts::GetLayout(const GUID& id) const noexcep
         auto layoutInfo = std::get<FancyZonesDataTypes::CanvasLayoutInfo>(customLayout.info);
         layout.sensitivityRadius = layoutInfo.sensitivityRadius;
         layout.zoneCount = static_cast<int>(layoutInfo.zones.size());
+        layout.showSpacing = layoutInfo.showSpacing;
+        layout.spacing = layoutInfo.spacing;
     }
 
     return layout;

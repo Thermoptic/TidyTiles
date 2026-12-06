@@ -48,6 +48,8 @@ namespace FancyZonesDataTypes
         };
         std::vector<CanvasLayoutInfo::Rect> zones;
         int sensitivityRadius{};
+        bool showSpacing = false; // only used when the zones tile the whole area (see common/CanvasSpacing.h)
+        int spacing = 0;
     };
 
     struct GridLayoutInfo

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "LayoutConfigurator.h"
 
+#include <common/CanvasSpacing.h>
 #include <common/display/dpi_aware.h>
 #include <common/logger/logger.h>
 
@@ -409,6 +410,15 @@ ZonesMap LayoutConfigurator::Custom(FancyZonesUtils::Rect workArea, HMONITOR mon
 
         DPIAware::InverseConvert(monitor, width, height);
 
+        // Spacing only applies when the drawn zones tile the whole area (then it behaves like the grid templates)
+        std::vector<RECT> refZones;
+        for (const auto& zone : zoneSetInfo.zones)
+        {
+            refZones.push_back(RECT{ zone.x, zone.y, zone.x + zone.width, zone.y + zone.height });
+        }
+        const bool gaps = spacing > 0 && canvasgap::FillsArea(refZones, zoneSetInfo.lastWorkAreaWidth, zoneSetInfo.lastWorkAreaHeight);
+
+        std::vector<RECT> pixelZones;
         for (const auto& zone : zoneSetInfo.zones)
         {
             float x = static_cast<float>(zone.x) * width / zoneSetInfo.lastWorkAreaWidth;
@@ -419,7 +429,17 @@ ZonesMap LayoutConfigurator::Custom(FancyZonesUtils::Rect workArea, HMONITOR mon
             DPIAware::Convert(monitor, x, y);
             DPIAware::Convert(monitor, zoneWidth, zoneHeight);
             
-            Zone zone_to_add(RECT{ static_cast<long>(x), static_cast<long>(y), static_cast<long>(x + zoneWidth), static_cast<long>(y + zoneHeight) }, zones.size());
+            pixelZones.push_back(RECT{ static_cast<long>(x), static_cast<long>(y), static_cast<long>(x + zoneWidth), static_cast<long>(y + zoneHeight) });
+        }
+
+        if (gaps)
+        {
+            canvasgap::Apply(pixelZones, spacing);
+        }
+
+        for (const RECT& rect : pixelZones)
+        {
+            Zone zone_to_add(rect, zones.size());
             if (zone_to_add.IsValid())
             {
                 if (!AddZone(zone_to_add, zones))
