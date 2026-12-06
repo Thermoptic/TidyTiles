@@ -1528,6 +1528,8 @@ namespace
             int sel = -1;
             Swatch sw{};
             std::wstring name, uuid;
+            std::wstring replaceType; // built-in template this edit replaces (hidden on save)
+            int replaceColor = -1;    // palette index the replacement inherits
             int sensitivity = 20;
             bool done = false, saved = false;
             int dragMode = 0; // 0 none, 1 move, 2 resize
@@ -1754,6 +1756,12 @@ namespace
             if (!replaced) list.Append(layout);
             root.SetNamedValue(L"custom-layouts", list);
             SaveObject(Cfg(L"custom-layouts.json"), root);
+            if (!d.replaceType.empty())
+            {
+                const bool yes = true;
+                layoutmeta::Set(d.replaceType, nullptr, &yes);
+                if (d.replaceColor >= 0) SetLayoutColorOverride(d.uuid, d.replaceColor);
+            }
             d.saved = true;
             d.done = true;
         }
@@ -1967,7 +1975,15 @@ namespace
         d.sw = SwatchOf(g.selectedEntry);
         d.sensitivity = e.sensitivity;
         d.uuid = e.custom ? e.uuid : NewGuid();
-        d.name = e.custom ? DisplayName(e) : DisplayName(e) + L" copy";
+        d.name = DisplayName(e);
+        if (!e.custom)
+        {
+            // Built-in layouts can't be edited in place: saving creates a custom layout with the
+            // same name and colour and hides the original, so it behaves as if it was edited.
+            d.replaceType = e.type;
+            const auto it = gColorOverrides.find(ColorKey(e));
+            d.replaceColor = it != gColorOverrides.end() ? it->second : e.paletteIndex;
+        }
 
         // lattice of roughly square cells, about 40 px (at 100 %) wide
         d.cols = std::clamp(gGridCols, 8, 96);
