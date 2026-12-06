@@ -86,6 +86,7 @@ namespace
         int appliedZones = 3, appliedSpacing = 16;
         bool appliedShowSpacing = true;
         float scale = 1.0f;
+        float offX = 0.f, offY = 0.f; // letterbox offset when the window is larger than the design size
 
         std::wstring statusText;
         int scroll = 0;       // vertical scroll of the tile grid, px
@@ -749,7 +750,7 @@ namespace
         H_NONE = -1,
         H_TILE = 0,        // 0..999: a layout card
         H_MON = 1000,      // 1000..1099
-        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE,
+        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN,
     };
 
     using Swatch = LayoutSwatch;
@@ -1050,7 +1051,10 @@ namespace
             G.SetSmoothingMode(gp::SmoothingModeAntiAlias);
             G.SetTextRenderingHint(gp::TextRenderingHintAntiAlias);
             G.Clear(kPaper);
-            G.ScaleTransform(g.scale, g.scale);
+            {
+                gp::Matrix view(g.scale, 0.f, 0.f, g.scale, g.offX, g.offY);
+                G.SetTransform(&view);
+            }
 
             const Monitor& m = g.monitors[g.currentMonitor];
 
@@ -1080,11 +1084,27 @@ namespace
             Text(G, g.statusText, 11, false, kMid, 176, 504, 442, 34);
 
             {
-                const bool hc = g.hover == H_CLOSE;
+                // window buttons: minimise, maximise/restore, close
+                const bool hc = g.hover == H_CLOSE, hx = g.hover == H_MAX, hn = g.hover == H_MIN;
+                if (hn) FillBox(G, 774.f, 8.f, 24.f, 24.f, kInk);
+                if (hx) FillBox(G, 800.f, 8.f, 24.f, 24.f, kInk);
                 if (hc) FillBox(G, 826.f, 8.f, 24.f, 24.f, kInk);
-                gp::Pen x(hc ? kWhite : kInk, 2.f);
-                G.DrawLine(&x, 833.f, 15.f, 843.f, 25.f);
-                G.DrawLine(&x, 843.f, 15.f, 833.f, 25.f);
+                gp::Pen pn(hn ? kWhite : kInk, 2.f), px(hx ? kWhite : kInk, 1.6f), pc(hc ? kWhite : kInk, 2.f);
+                G.DrawLine(&pn, 780.f, 24.f, 792.f, 24.f);
+                if (IsZoomed(g.window))
+                {
+                    G.DrawRectangle(&px, 808.5f, 17.5f, 8.f, 8.f);
+                    G.DrawLine(&px, 811.f, 17.f, 811.f, 14.f);
+                    G.DrawLine(&px, 811.f, 14.f, 819.f, 14.f);
+                    G.DrawLine(&px, 819.f, 14.f, 819.f, 22.f);
+                    G.DrawLine(&px, 819.f, 22.f, 817.f, 22.f);
+                }
+                else
+                {
+                    G.DrawRectangle(&px, 806.5f, 14.5f, 11.f, 11.f);
+                }
+                G.DrawLine(&pc, 833.f, 15.f, 843.f, 25.f);
+                G.DrawLine(&pc, 843.f, 15.f, 833.f, 25.f);
             }
 
             // ---- right column -------------------------------------------------------------------------
@@ -1162,7 +1182,12 @@ namespace
 
     int HitTest(POINT p)
     {
-        if (p.x >= 826 && p.x < 850 && p.y >= 8 && p.y < 32) return H_CLOSE;
+        if (p.y >= 8 && p.y < 32)
+        {
+            if (p.x >= 826 && p.x < 850) return H_CLOSE;
+            if (p.x >= 800 && p.x < 824) return H_MAX;
+            if (p.x >= 774 && p.x < 798) return H_MIN;
+        }
         if (In(NewRect(), p)) return H_NEW;
         if (In(ApplyRect(), p)) return H_APPLY;
         if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
@@ -1363,6 +1388,16 @@ namespace
             DestroyWindow(g.window);
             return;
         }
+        if (hit == H_MAX)
+        {
+            ShowWindow(g.window, IsZoomed(g.window) ? SW_RESTORE : SW_MAXIMIZE);
+            return;
+        }
+        if (hit == H_MIN)
+        {
+            ShowWindow(g.window, SW_MINIMIZE);
+            return;
+        }
         if (!HasSel())
         {
             return;
@@ -1383,7 +1418,7 @@ namespace
 
     POINT ToLogical(LPARAM lp)
     {
-        return POINT{ static_cast<LONG>(GET_X_LPARAM(lp) / g.scale), static_cast<LONG>(GET_Y_LPARAM(lp) / g.scale) };
+        return POINT{ static_cast<LONG>((GET_X_LPARAM(lp) - g.offX) / g.scale), static_cast<LONG>((GET_Y_LPARAM(lp) - g.offY) / g.scale) };
     }
 
     LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1402,12 +1437,37 @@ namespace
         }
         case WM_ERASEBKGND:
             return 1;
+        case WM_SIZE:
+        {
+            // Scale the whole design to fit the window and centre it.
+            const float w = static_cast<float>(LOWORD(lp)), h = static_cast<float>(HIWORD(lp));
+            if (w > 0 && h > 0)
+            {
+                g.scale = (std::min)(w / kLogicalW, h / kLogicalH);
+                g.offX = (w - kLogicalW * g.scale) / 2.f;
+                g.offY = (h - kLogicalH * g.scale) / 2.f;
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
+        }
+        case WM_GETMINMAXINFO:
+        {
+            // A borderless window would otherwise maximise over the taskbar.
+            MONITORINFO mi{ sizeof(mi) };
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi))
+            {
+                auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
+                mm->ptMaxPosition = POINT{ mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top };
+                mm->ptMaxSize = POINT{ mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top };
+            }
+            return 0;
+        }
         case WM_NCHITTEST:
         {
             // No title bar: dragging an empty spot moves the window.
             POINT pt{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
             ScreenToClient(hwnd, &pt);
-            const POINT lg{ static_cast<LONG>(pt.x / g.scale), static_cast<LONG>(pt.y / g.scale) };
+            const POINT lg{ static_cast<LONG>((pt.x - g.offX) / g.scale), static_cast<LONG>((pt.y - g.offY) / g.scale) };
             int kind = 0, index = 0;
             if (g.dragKind == 0 && HitTest(lg) == H_NONE && !HitDivider(lg, kind, index))
             {
@@ -1524,7 +1584,7 @@ namespace NativeEditor
         g.font = CreateFontIndirectW(&ncm.lfMessageFont); // used by the small input prompts
 
         RECT rc{ 0, 0, S(kLogicalW), S(kLogicalH) };
-        const DWORD style = WS_POPUP;
+        const DWORD style = WS_POPUP | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
         AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g.dpi);
         const int w = rc.right - rc.left, h = rc.bottom - rc.top;
         const Monitor& target = g.monitors[g.currentMonitor];
