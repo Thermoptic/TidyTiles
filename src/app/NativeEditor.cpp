@@ -97,6 +97,12 @@ namespace
         // divider dragging
         RECT monitorRect{};  // preview rect of the monitor in client coordinates
         int dragKind = 0;    // 0 none, 1 column divider, 2 row divider
+
+        // card drag (reorder the list)
+        int cardPress = -1;  // card the left button went down on
+        POINT cardPressPt{};
+        bool cardDrag = false;
+        int cardDrop = 0;    // insertion slot among the other cards
         int dragIndex = 0;   // divider i sits between track i and i+1
         std::vector<int> dragPct;
         EventWaiter exitWaiter;
@@ -354,6 +360,19 @@ namespace
         catch (...)
         {
             Logger::error(L"Failed to parse custom-layouts.json");
+        }
+        // user-chosen order (layout-meta.json); layouts it doesn't know keep their natural order at the end
+        {
+            const auto order = layoutmeta::Order();
+            if (!order.empty())
+            {
+                auto rank = [&](const Entry& e) {
+                    const std::wstring& key = e.custom ? e.uuid : e.type;
+                    const auto it = std::find(order.begin(), order.end(), key);
+                    return static_cast<size_t>(it - order.begin());
+                };
+                std::stable_sort(g.entries.begin(), g.entries.end(), [&](const Entry& a, const Entry& b) { return rank(a) < rank(b); });
+            }
         }
         LoadColorOverrides();
     }
@@ -899,6 +918,38 @@ namespace
         return std::max(0, TotalW() - (kCardsR - kCardsX));
     }
 
+    // ---- reordering by drag and drop ----
+    // The slot is the position the dragged card gets among the others (0 = first).
+    int DropSlot(int src, int x)
+    {
+        int slot = 0;
+        for (int j = 0; j < static_cast<int>(g.entries.size()); ++j)
+        {
+            if (j == src) continue;
+            const RECT r = CardRect(j);
+            if ((r.left + r.right) / 2 < x) ++slot;
+        }
+        return slot;
+    }
+
+    int DropMarkerX(int src, int slot)
+    {
+        std::vector<int> others;
+        for (int j = 0; j < static_cast<int>(g.entries.size()); ++j)
+        {
+            if (j != src) others.push_back(j);
+        }
+        if (others.empty()) return kCardsX;
+        return slot < static_cast<int>(others.size()) ? CardRect(others[slot]).left - kCardGap / 2 : CardRect(others.back()).right + kCardGap / 2;
+    }
+
+    void SaveOrder()
+    {
+        std::vector<std::wstring> keys;
+        for (const Entry& e : g.entries) keys.push_back(e.custom ? e.uuid : e.type);
+        layoutmeta::SetOrder(keys);
+    }
+
     void EnsureSelectedVisible()
     {
         if (g.selectedEntry < 0)
@@ -1165,6 +1216,12 @@ namespace
                     continue;
                 }
                 DrawCard(G, i);
+            }
+            if (g.cardDrag && g.cardPress >= 0 && g.cardPress < static_cast<int>(g.entries.size()))
+            {
+                FillBox(G, CardRect(g.cardPress), gp::Color(150, 236, 236, 234)); // the card being moved is dimmed
+                const int mx = DropMarkerX(g.cardPress, g.cardDrop);
+                FillBox(G, static_cast<float>(mx - 2), static_cast<float>(kCardsY), 4.f, static_cast<float>(kCardsH), kInk);
             }
             G.ResetClip();
             if (g.entries.empty())
@@ -1761,6 +1818,11 @@ namespace
                 const bool yes = true;
                 layoutmeta::Set(d.replaceType, nullptr, &yes);
                 if (d.replaceColor >= 0) SetLayoutColorOverride(d.uuid, d.replaceColor);
+                // the replacement takes the template's place in the list
+                std::vector<std::wstring> keys;
+                for (const Entry& x : g.entries) keys.push_back(!x.custom && x.type == d.replaceType ? d.uuid : (x.custom ? x.uuid : x.type));
+                if (std::find(keys.begin(), keys.end(), d.uuid) == keys.end()) keys.push_back(d.uuid);
+                layoutmeta::SetOrder(keys);
             }
             d.saved = true;
             d.done = true;
@@ -2144,6 +2206,64 @@ namespace
         return L"";
     }
 
+    // "Make a copy": any layout becomes a new custom layout placed right after the original, with its colour.
+    std::wstring MakeCopy(const Entry& e)
+    {
+        std::wstring id;
+        if (e.custom)
+        {
+            id = DuplicateCustom(e.uuid);
+        }
+        else
+        {
+            // a built-in layout is frozen into a canvas layout of the zones it has on this monitor
+            const Monitor& m = g.monitors[g.currentMonitor];
+            const RECT mon{ m.left, m.top, m.left + m.width, m.top + m.height };
+            MONITORINFO mi{ sizeof(mi) };
+            if (!GetMonitorInfoW(MonitorFromRect(&mon, MONITOR_DEFAULTTONEAREST), &mi)) return L"";
+            const int aw = mi.rcWork.right - mi.rcWork.left, ah = mi.rcWork.bottom - mi.rcWork.top;
+            json::JsonArray zl;
+            for (const RECT& r : ZoneRects(e, aw, ah, CurrentSpacing(e)))
+            {
+                json::JsonObject z;
+                z.SetNamedValue(L"X", json::value(static_cast<int>(r.left)));
+                z.SetNamedValue(L"Y", json::value(static_cast<int>(r.top)));
+                z.SetNamedValue(L"width", json::value(static_cast<int>(r.right - r.left)));
+                z.SetNamedValue(L"height", json::value(static_cast<int>(r.bottom - r.top)));
+                zl.Append(z);
+            }
+            json::JsonObject info;
+            info.SetNamedValue(L"ref-width", json::value(aw));
+            info.SetNamedValue(L"ref-height", json::value(ah));
+            info.SetNamedValue(L"zones", zl);
+            info.SetNamedValue(L"sensitivity-radius", json::value(e.sensitivity));
+            id = NewGuid();
+            json::JsonObject layout;
+            layout.SetNamedValue(L"uuid", json::value(std::wstring_view(id)));
+            layout.SetNamedValue(L"name", json::value(std::wstring_view(DisplayName(e) + L" copy")));
+            layout.SetNamedValue(L"type", json::value(L"canvas"));
+            layout.SetNamedValue(L"info", info);
+            auto root = LoadObject(Cfg(L"custom-layouts.json"));
+            json::JsonArray list = root.HasKey(L"custom-layouts") ? root.GetNamedArray(L"custom-layouts") : json::JsonArray{};
+            list.Append(layout);
+            root.SetNamedValue(L"custom-layouts", list);
+            SaveObject(Cfg(L"custom-layouts.json"), root);
+        }
+        if (id.empty()) return id;
+
+        // same colour as the original, and right behind it in the list
+        const auto it = gColorOverrides.find(ColorKey(e));
+        SetLayoutColorOverride(id, it != gColorOverrides.end() ? it->second : e.paletteIndex);
+        std::vector<std::wstring> keys;
+        for (const Entry& x : g.entries)
+        {
+            keys.push_back(ColorKey(x));
+            if (ColorKey(x) == ColorKey(e)) keys.push_back(id);
+        }
+        layoutmeta::SetOrder(keys);
+        return id;
+    }
+
     // Right-click menu of a layout card.
     void OnCardMenu(int entryIndex, POINT screenPt)
     {
@@ -2152,8 +2272,6 @@ namespace
         Redraw();
         UpdateWindow(g.window);
         const Entry e = g.entries[entryIndex];
-        const bool custom = e.custom;
-
         enum { C_APPLY = 1, C_EDIT, C_RENAME, C_DUP, C_DELETE, C_COLOR_DEFAULT = 50, C_COLOR = 100 };
         HMENU menu = CreatePopupMenu();
         HMENU colors = CreatePopupMenu();
@@ -2195,7 +2313,7 @@ namespace
         AppendMenuW(menu, MF_STRING, C_EDIT, L"Edit grid");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, C_RENAME, L"Rename...");
-        AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_DUP, L"Duplicate");
+        AppendMenuW(menu, MF_STRING | (e.type == L"blank" ? MF_GRAYED : 0), C_DUP, L"Make a copy");
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colors), L"Change color");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, C_DELETE, L"Delete grid");
@@ -2210,7 +2328,7 @@ namespace
         else if (cmd == C_DELETE) OnDelete();
         else if (cmd == C_DUP)
         {
-            const std::wstring id = DuplicateCustom(e.uuid);
+            const std::wstring id = MakeCopy(e);
             if (!id.empty()) ReloadAll(id);
         }
         else if (cmd == C_COLOR_DEFAULT || (cmd >= C_COLOR && cmd < C_COLOR + LayoutSwatchCount))
@@ -2325,6 +2443,13 @@ namespace
             if (hit != H_NONE)
             {
                 Activate(hit, msg == WM_LBUTTONDBLCLK);
+                if (msg == WM_LBUTTONDOWN && hit >= H_TILE && hit < H_MON)
+                {
+                    g.cardPress = hit - H_TILE;
+                    g.cardPressPt = pt;
+                    g.cardDrag = false;
+                    SetCapture(hwnd);
+                }
             }
             return 0;
         }
@@ -2333,6 +2458,23 @@ namespace
             const POINT pt = ToLogical(lp);
             TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tme);
+            if (g.cardPress >= 0)
+            {
+                if (!g.cardDrag && (std::abs(pt.x - g.cardPressPt.x) > 6 || std::abs(pt.y - g.cardPressPt.y) > 6))
+                {
+                    g.cardDrag = true;
+                }
+                if (g.cardDrag)
+                {
+                    // near either end of the list the row scrolls along
+                    if (pt.x < kCardsX + 24) g.scroll = std::clamp(g.scroll - 14, 0, MaxScroll());
+                    else if (pt.x > kCardsR - 24) g.scroll = std::clamp(g.scroll + 14, 0, MaxScroll());
+                    g.cardDrop = DropSlot(g.cardPress, pt.x);
+                    SetCursor(LoadCursorW(nullptr, IDC_SIZEALL));
+                    Redraw();
+                }
+                return 0;
+            }
             if (g.dragKind != 0)
             {
                 DragTo(pt);
@@ -2349,11 +2491,38 @@ namespace
             }
             return 0;
         }
+        case WM_CAPTURECHANGED:
+            g.cardPress = -1;
+            g.cardDrag = false;
+            return 0;
         case WM_MOUSELEAVE:
             g.hover = H_NONE;
             Redraw();
             return 0;
         case WM_LBUTTONUP:
+            if (g.cardPress >= 0)
+            {
+                const int src = g.cardPress;
+                const bool moved = g.cardDrag;
+                g.cardPress = -1;
+                g.cardDrag = false;
+                ReleaseCapture();
+                if (moved && src < static_cast<int>(g.entries.size()))
+                {
+                    const int slot = std::clamp(g.cardDrop, 0, static_cast<int>(g.entries.size()) - 1);
+                    if (slot != src)
+                    {
+                        Entry e = std::move(g.entries[src]);
+                        g.entries.erase(g.entries.begin() + src);
+                        g.entries.insert(g.entries.begin() + slot, std::move(e));
+                        g.selectedEntry = slot;
+                        SaveOrder();
+                        EnsureSelectedVisible();
+                    }
+                }
+                Redraw();
+                return 0;
+            }
             if (g.dragKind != 0)
             {
                 ReleaseCapture();

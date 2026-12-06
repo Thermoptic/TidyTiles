@@ -5,6 +5,7 @@
 // so "delete" hides them and "rename" is a display name.
 #include <filesystem>
 #include <string>
+#include <vector>
 #include <common/SettingsAPI/settings_helpers.h>
 #include <common/utils/json.h>
 
@@ -122,6 +123,39 @@ namespace layoutmeta
         {
             const bool no = false;
             if (Hidden(t)) Set(t, nullptr, &no);
+        }
+    }
+
+    // User-chosen order of the layout list (keys = uuid or template type). Unknown layouts go last.
+    inline std::vector<std::wstring> Order()
+    {
+        std::vector<std::wstring> out;
+        try
+        {
+            auto root = Load();
+            if (root.HasKey(L"order"))
+            {
+                for (auto v : root.GetNamedArray(L"order")) out.push_back(v.GetString().c_str());
+            }
+        }
+        catch (...)
+        {
+        }
+        return out;
+    }
+
+    inline void SetOrder(const std::vector<std::wstring>& keys)
+    {
+        try
+        {
+            auto root = Load();
+            json::JsonArray a;
+            for (const auto& k : keys) a.Append(json::value(std::wstring_view(k)));
+            root.SetNamedValue(L"order", a);
+            Save(root);
+        }
+        catch (...)
+        {
         }
     }
 
