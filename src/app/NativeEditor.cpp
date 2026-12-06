@@ -1490,8 +1490,24 @@ namespace
         Redraw();
     }
 
+    constexpr int kMaxLayouts = 12; // the most layouts the list holds (built-in ones included)
+
+    bool AtLayoutLimit()
+    {
+        if (static_cast<int>(g.entries.size()) < kMaxLayouts)
+        {
+            return false;
+        }
+        SetStatus(L"Maximum " + std::to_wstring(kMaxLayouts) + L" layouts. Delete one first.");
+        return true;
+    }
+
     void OnNew()
     {
+        if (AtLayoutLimit())
+        {
+            return;
+        }
         std::vector<Field> f{ { L"Name", L"My grid" }, { L"Rows", L"2", true }, { L"Columns", L"3", true } };
         if (!Prompt(g.window, L"New grid layout", f))
         {
@@ -2340,6 +2356,7 @@ namespace
         else if (cmd == C_DELETE) OnDelete();
         else if (cmd == C_DUP)
         {
+            if (AtLayoutLimit()) return;
             const std::wstring id = MakeCopy(e);
             if (!id.empty()) ReloadAll(id);
         }

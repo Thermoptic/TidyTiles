@@ -290,14 +290,20 @@ void AppliedLayouts::AdjustWorkAreaIds(const std::vector<FancyZonesDataTypes::Mo
     for (auto iter = m_layouts.begin(); iter != m_layouts.end(); ++iter)
     {
         const auto& [id, layout] = *iter;
-        bool serialNumberNotSet = id.monitorId.serialNumber.empty() && !id.monitorId.deviceId.isDefault();
-        bool monitorNumberNotSet = id.monitorId.deviceId.number == 0;
-        if (serialNumberNotSet || monitorNumberNotSet)
+        // A monitor is recognised by its id + instance (+ serial). Its number can change between runs
+        // (plug order, several identical monitors), so a saved layout follows the monitor, not the number.
+        if (!id.monitorId.deviceId.isDefault())
         {
             for (const auto& monitorId : ids)
             {
-                if (id.monitorId.deviceId.id == monitorId.deviceId.id && id.monitorId.deviceId.instanceId == monitorId.deviceId.instanceId)
+                const bool serialMatches = id.monitorId.serialNumber.empty() || id.monitorId.serialNumber == monitorId.serialNumber;
+                const bool differs = id.monitorId.serialNumber != monitorId.serialNumber || id.monitorId.deviceId.number != monitorId.deviceId.number;
+                if (id.monitorId.deviceId.id == monitorId.deviceId.id && id.monitorId.deviceId.instanceId == monitorId.deviceId.instanceId && serialMatches)
                 {
+                    if (!differs)
+                    {
+                        break;
+                    }
                     FancyZonesDataTypes::WorkAreaId updatedId = id;
                     updatedId.monitorId.serialNumber = monitorId.serialNumber;
                     updatedId.monitorId.deviceId.number = monitorId.deviceId.number;
