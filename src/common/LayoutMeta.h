@@ -159,6 +159,51 @@ namespace layoutmeta
         }
     }
 
+    // Position and size of the main window ("window": {x,y,w,h,max}), restored on the next start.
+    struct WindowState { int x = 0, y = 0, w = 0, h = 0; bool maximized = false; bool valid = false; };
+
+    inline WindowState GetWindowState()
+    {
+        WindowState s;
+        try
+        {
+            auto root = Load();
+            if (root.HasKey(L"window"))
+            {
+                auto o = root.GetNamedObject(L"window");
+                s.x = static_cast<int>(o.GetNamedNumber(L"x"));
+                s.y = static_cast<int>(o.GetNamedNumber(L"y"));
+                s.w = static_cast<int>(o.GetNamedNumber(L"w"));
+                s.h = static_cast<int>(o.GetNamedNumber(L"h"));
+                s.maximized = o.HasKey(L"max") && o.GetNamedBoolean(L"max");
+                s.valid = s.w > 100 && s.h > 100;
+            }
+        }
+        catch (...)
+        {
+        }
+        return s;
+    }
+
+    inline void SetWindowState(const WindowState& s)
+    {
+        try
+        {
+            auto root = Load();
+            json::JsonObject o;
+            o.SetNamedValue(L"x", json::value(s.x));
+            o.SetNamedValue(L"y", json::value(s.y));
+            o.SetNamedValue(L"w", json::value(s.w));
+            o.SetNamedValue(L"h", json::value(s.h));
+            o.SetNamedValue(L"max", json::value(s.maximized));
+            root.SetNamedValue(L"window", o);
+            Save(root);
+        }
+        catch (...)
+        {
+        }
+    }
+
     // How many lattice columns the edit mode draws across the work area.
     inline int GridCols()
     {

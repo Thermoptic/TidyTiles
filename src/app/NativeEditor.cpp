@@ -99,6 +99,8 @@ namespace
         int dragKind = 0;    // 0 none, 1 column divider, 2 row divider
 
         // card drag (reorder the list)
+        RECT normalRect{};   // last window rectangle while neither maximised nor minimised (saved on exit)
+        bool startMaximized = false;
         int cardPress = -1;  // card the left button went down on
         POINT cardPressPt{};
         bool cardDrag = false;
@@ -2550,10 +2552,22 @@ namespace
                 ApplyAndRefresh();
             }
             return 0;
+        case WM_MOVE:
+            if (!IsZoomed(hwnd) && !IsIconic(hwnd)) GetWindowRect(hwnd, &g.normalRect);
+            return 0;
         case WM_DESTROY:
+        {
+            layoutmeta::WindowState s;
+            s.x = g.normalRect.left;
+            s.y = g.normalRect.top;
+            s.w = g.normalRect.right - g.normalRect.left;
+            s.h = g.normalRect.bottom - g.normalRect.top;
+            s.maximized = IsZoomed(hwnd) != FALSE;
+            layoutmeta::SetWindowState(s);
             g.exitWaiter.stop();
             PostQuitMessage(0);
             return 0;
+        }
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
@@ -2590,10 +2604,22 @@ namespace NativeEditor
         AdjustWindowRectExForDpi(&rc, style, FALSE, 0, g.dpi);
         const int w = rc.right - rc.left, h = rc.bottom - rc.top;
         const Monitor& target = g.monitors[g.currentMonitor];
-        // The core stores monitor coordinates in physical pixels; centre on the selected monitor.
-        g.window = CreateWindowExW(WS_EX_APPWINDOW, kClass, L"TidyTiles - layouts", style,
-                                   target.left + (target.width - w) / 2, target.top + (target.height - h) / 2, w, h,
+        // The core stores monitor coordinates in physical pixels; centre on the selected monitor,
+        // unless a position from the last session is still on a connected monitor.
+        int wx = target.left + (target.width - w) / 2, wy = target.top + (target.height - h) / 2, ww = w, wh = h;
+        const auto saved = layoutmeta::GetWindowState();
+        if (saved.valid)
+        {
+            const RECT sr{ saved.x, saved.y, saved.x + saved.w, saved.y + saved.h };
+            if (MonitorFromRect(&sr, MONITOR_DEFAULTTONULL))
+            {
+                wx = saved.x, wy = saved.y, ww = saved.w, wh = saved.h;
+            }
+        }
+        g.window = CreateWindowExW(WS_EX_APPWINDOW, kClass, L"TidyTiles - layouts", style, wx, wy, ww, wh,
                                    nullptr, nullptr, instance, nullptr);
+        GetWindowRect(g.window, &g.normalRect);
+        g.startMaximized = saved.valid && saved.maximized;
 
         LoadApplied();
         SyncTemplateFromApplied();
@@ -2630,7 +2656,7 @@ namespace NativeEditor
             }
         });
 
-        ShowWindow(g.window, SW_SHOW);
+        ShowWindow(g.window, g.startMaximized ? SW_SHOWMAXIMIZED : SW_SHOW);
         SetForegroundWindow(g.window);
 
         MSG msg;
