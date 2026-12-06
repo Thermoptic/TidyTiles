@@ -300,7 +300,9 @@ void WorkArea::FlashZones()
 
 void WorkArea::ShowLayoutNameLabel(const std::wstring& name)
 {
-    if (FancyZonesSettings::settings().layoutNameLabelEnabled && Overlay())
+    // The top-centre name label is intentionally disabled.
+    constexpr bool kShowNameLabel = false;
+    if (kShowNameLabel && FancyZonesSettings::settings().layoutNameLabelEnabled && Overlay())
     {
         const auto& settings = FancyZonesSettings::settings();
         const ZonesOverlay::LayoutNameLabelOptions options{
