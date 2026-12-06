@@ -742,8 +742,39 @@ namespace
     namespace gp = Gdiplus;
 
     constexpr int kLogicalW = 880, kLogicalH = 560;
-    constexpr int kCardsX = 36, kCardsY = 36, kCardsH = 404, kCardsR = 618;
-    constexpr int kCardGap = 8, kSelW = 150, kNarrowW = 64, kMinW = 30;
+    // Layout metrics in logical pixels; recomputed from the window size by Relayout().
+    constexpr int kMargin = 36, kColGap = 32;
+    int kRightW = 194;
+    int gW = kLogicalW, gH = kLogicalH;
+    int kCardsX = 36, kCardsY = 36, kCardsH = 404, kCardsR = 618;
+    int colX = 650, barY = 462, textY = 474, newTop = 504, stepTop = 238, previewH = 108, applyY = 414, renameY = 368, editY = 322;
+
+    void Relayout()
+    {
+        kRightW = std::clamp(static_cast<int>(gW * 0.2), 194, 300);
+        colX = gW - kMargin - kRightW;
+        kCardsX = kMargin;
+        kCardsY = kMargin;
+        kCardsR = colX - kColGap;
+        newTop = gH - kMargin - 34;
+        textY = newTop - 12 - 20;
+        barY = textY - 8 - 6;
+        kCardsH = std::max(120, barY - 20 - kCardsY);
+        applyY = gH - kMargin - 60;
+        renameY = applyY - 10 - 34;
+        editY = renameY - 10 - 38;
+        // the preview follows the monitor's shape as far as the room above the buttons allows
+        const int room = std::max(108, editY - 18 - 68 - 16 - 112);
+        int wanted = 108;
+        if (!g.monitors.empty() && g.currentMonitor < static_cast<int>(g.monitors.size()) && g.monitors[g.currentMonitor].width > 0)
+        {
+            const Monitor& m = g.monitors[g.currentMonitor];
+            wanted = kRightW * m.height / m.width + 16;
+        }
+        previewH = std::clamp(wanted, 108, room);
+        stepTop = 112 + previewH + 16;
+    }
+    constexpr int kCardGap = 8, kSelW = 150, kNarrowW = 120, kMinW = 30;
 
     enum Hit
     {
@@ -776,12 +807,21 @@ namespace
         {
             return kNarrowW;
         }
-        return std::clamp(((kCardsR - kCardsX) - kSelW - (n - 1) * kCardGap) / (n - 1), kMinW, kNarrowW);
+        const int fit = ((kCardsR - kCardsX) - kSelW - (n - 1) * kCardGap) / (n - 1);
+        // roomy windows get wider cards, but never so wide that the selected one stops standing out
+        return std::clamp(fit, kMinW, std::max(64, std::min(kNarrowW, (kCardsR - kCardsX) / 9)));
     }
 
     int CardW(int i)
     {
-        return i == g.selectedEntry ? kSelW : NarrowW();
+        if (i != g.selectedEntry)
+        {
+            return NarrowW();
+        }
+        // the selected card takes whatever space the others leave, so the row always spans the full width
+        const int n = static_cast<int>(g.entries.size());
+        const int slack = (kCardsR - kCardsX) - (kSelW + (n - 1) * (NarrowW() + kCardGap));
+        return kSelW + std::max(0, slack);
     }
 
     int TotalW()
@@ -830,16 +870,16 @@ namespace
     RECT SegmentRect(int k)
     {
         const int n = static_cast<int>(std::min<size_t>(g.monitors.size(), 4));
-        const int w = (194 - 4 * (n - 1)) / n;
-        return Rc(650 + k * (w + 4), 58, w, 38);
+        const int w = (kRightW - 4 * (n - 1)) / n;
+        return Rc(colX + k * (w + 4), 58, w, 38);
     }
-    RECT PreviewRect() { return Rc(650, 112, 194, 108); }
-    RECT StepRect(int row, bool plus) { return Rc(plus ? 818 : 748, 238 + row * 34 + 4, 26, 26); }
-    RECT EditRect() { return Rc(650, 322, 194, 38); }
-    RECT RenameRect() { return Rc(650, 368, 95, 34); }
-    RECT DeleteRect() { return Rc(749, 368, 95, 34); }
-    RECT ApplyRect() { return Rc(650, 414, 194, 60); }
-    RECT NewRect() { return Rc(36, 504, 128, 34); }
+    RECT PreviewRect() { return Rc(colX, 112, kRightW, previewH); }
+    RECT StepRect(int row, bool plus) { return Rc(colX + kRightW - 26 - (plus ? 0 : 70), stepTop + row * 34 + 4, 26, 26); }
+    RECT EditRect() { return Rc(colX, editY, kRightW, 38); }
+    RECT RenameRect() { return Rc(colX, renameY, (kRightW - 4) / 2, 34); }
+    RECT DeleteRect() { return Rc(colX + (kRightW + 4) / 2, renameY, (kRightW - 4) / 2, 34); }
+    RECT ApplyRect() { return Rc(colX, applyY, kRightW, 60); }
+    RECT NewRect() { return Rc(kCardsX, newTop, 128, 34); }
 
     bool HasSel() { return g.selectedEntry >= 0 && g.selectedEntry < static_cast<int>(g.entries.size()); }
     bool IsTemplate() { return HasSel() && !g.entries[g.selectedEntry].custom; }
@@ -967,8 +1007,8 @@ namespace
 
     void Stepper(gp::Graphics& G, const wchar_t* label, int row, const std::wstring& value, bool enabled, int hMinus, int hPlus)
     {
-        const float y = static_cast<float>(238 + row * 34);
-        Text(G, label, 11, true, kInk, 650, y, 90, 34);
+        const float y = static_cast<float>(stepTop + row * 34);
+        Text(G, label, 11, true, kInk, static_cast<float>(colX), y, 90, 34);
         const RECT minus = StepRect(row, false), plus = StepRect(row, true);
         const gp::Color txt = enabled ? kInk : kFaint;
         FillBox(G, minus, enabled && g.hover == hMinus ? kBtnHover : kBtn);
@@ -976,7 +1016,7 @@ namespace
         Text(G, L"−", 16, true, txt, minus);
         Text(G, L"+", 16, true, txt, plus);
         Text(G, value, 12, true, txt, static_cast<float>(minus.right), y, static_cast<float>(plus.left - minus.right), 34.f, gp::StringAlignmentCenter);
-        FillBox(G, 650.f, y + 33.f, 194.f, 1.f, kInk);
+        FillBox(G, static_cast<float>(colX), y + 33.f, static_cast<float>(kRightW), 1.f, kInk);
     }
 
     void DrawCard(gp::Graphics& G, int i)
@@ -1043,6 +1083,7 @@ namespace
 
     void Paint(HDC dc, const RECT& client)
     {
+        Relayout();
         const int pw = client.right - client.left, ph = client.bottom - client.top;
         HDC mem = CreateCompatibleDC(dc);
         HBITMAP bmp = CreateCompatibleBitmap(dc, pw, ph);
@@ -1072,8 +1113,8 @@ namespace
             }
             G.ResetClip();
 
-            FillBox(G, static_cast<float>(kCardsX), 462.f, static_cast<float>(kCardsR - kCardsX), 6.f, kInk);
-            Text(G, std::to_wstring(g.entries.size()) + L" layouts · each one has its own colour, every zone of a layout shares it.", 11, false, kMid, 36, 474, 582, 20);
+            FillBox(G, static_cast<float>(kCardsX), static_cast<float>(barY), static_cast<float>(kCardsR - kCardsX), 6.f, kInk);
+            Text(G, std::to_wstring(g.entries.size()) + L" layouts · each one has its own colour, every zone of a layout shares it.", 11, false, kMid, static_cast<float>(kCardsX), static_cast<float>(textY), static_cast<float>(kCardsR - kCardsX), 20);
 
             const RECT nb = NewRect();
             if (g.hover == H_NEW)
@@ -1082,34 +1123,35 @@ namespace
             }
             StrokeBox(G, nb, kInk, 2.f);
             Text(G, L"+ NEW GRID", 11, true, g.hover == H_NEW ? kWhite : kInk, nb);
-            Text(G, g.statusText, 11, false, kMid, 176, 504, 442, 34);
+            Text(G, g.statusText, 11, false, kMid, static_cast<float>(kCardsX + 140), static_cast<float>(newTop), static_cast<float>(kCardsR - kCardsX - 140), 34);
 
             {
                 // window buttons: minimise, maximise/restore, close
                 const bool hc = g.hover == H_CLOSE, hx = g.hover == H_MAX, hn = g.hover == H_MIN;
-                if (hn) FillBox(G, 774.f, 8.f, 24.f, 24.f, kInk);
-                if (hx) FillBox(G, 800.f, 8.f, 24.f, 24.f, kInk);
-                if (hc) FillBox(G, 826.f, 8.f, 24.f, 24.f, kInk);
+                const float cx = static_cast<float>(gW - 38), mx = cx - 26.f, nx = cx - 52.f;
+                if (hn) FillBox(G, nx, 8.f, 24.f, 24.f, kInk);
+                if (hx) FillBox(G, mx, 8.f, 24.f, 24.f, kInk);
+                if (hc) FillBox(G, cx, 8.f, 24.f, 24.f, kInk);
                 gp::Pen pn(hn ? kWhite : kInk, 2.f), px(hx ? kWhite : kInk, 1.6f), pc(hc ? kWhite : kInk, 2.f);
-                G.DrawLine(&pn, 780.f, 24.f, 792.f, 24.f);
+                G.DrawLine(&pn, nx + 6.f, 24.f, nx + 18.f, 24.f);
                 if (IsZoomed(g.window))
                 {
-                    G.DrawRectangle(&px, 808.5f, 17.5f, 8.f, 8.f);
-                    G.DrawLine(&px, 811.f, 17.f, 811.f, 14.f);
-                    G.DrawLine(&px, 811.f, 14.f, 819.f, 14.f);
-                    G.DrawLine(&px, 819.f, 14.f, 819.f, 22.f);
-                    G.DrawLine(&px, 819.f, 22.f, 817.f, 22.f);
+                    G.DrawRectangle(&px, mx + 8.5f, 17.5f, 8.f, 8.f);
+                    G.DrawLine(&px, mx + 11.f, 17.f, mx + 11.f, 14.f);
+                    G.DrawLine(&px, mx + 11.f, 14.f, mx + 19.f, 14.f);
+                    G.DrawLine(&px, mx + 19.f, 14.f, mx + 19.f, 22.f);
+                    G.DrawLine(&px, mx + 19.f, 22.f, mx + 17.f, 22.f);
                 }
                 else
                 {
-                    G.DrawRectangle(&px, 806.5f, 14.5f, 11.f, 11.f);
+                    G.DrawRectangle(&px, mx + 6.5f, 14.5f, 11.f, 11.f);
                 }
-                G.DrawLine(&pc, 833.f, 15.f, 843.f, 25.f);
-                G.DrawLine(&pc, 843.f, 15.f, 833.f, 25.f);
+                G.DrawLine(&pc, cx + 7.f, 15.f, cx + 17.f, 25.f);
+                G.DrawLine(&pc, cx + 17.f, 15.f, cx + 7.f, 25.f);
             }
 
             // ---- right column -------------------------------------------------------------------------
-            Text(G, L"MONITOR", 11, true, kInk, 650, 36, 194, 18);
+            Text(G, L"MONITOR", 11, true, kInk, static_cast<float>(colX), static_cast<float>(kMargin), static_cast<float>(kRightW), 18);
             const int monCount = static_cast<int>(std::min<size_t>(g.monitors.size(), 4));
             for (int k = 0; k < monCount; ++k)
             {
@@ -1191,9 +1233,9 @@ namespace
     {
         if (p.y >= 8 && p.y < 32)
         {
-            if (p.x >= 826 && p.x < 850) return H_CLOSE;
-            if (p.x >= 800 && p.x < 824) return H_MAX;
-            if (p.x >= 774 && p.x < 798) return H_MIN;
+            if (p.x >= gW - 38 && p.x < gW - 14) return H_CLOSE;
+            if (p.x >= gW - 64 && p.x < gW - 40) return H_MAX;
+            if (p.x >= gW - 90 && p.x < gW - 66) return H_MIN;
         }
         if (In(NewRect(), p)) return H_NEW;
         if (In(ApplyRect(), p)) return H_APPLY;
@@ -1997,9 +2039,12 @@ namespace
             const float w = static_cast<float>(LOWORD(lp)), h = static_cast<float>(HIWORD(lp));
             if (w > 0 && h > 0)
             {
-                g.scale = (std::min)(w / kLogicalW, h / kLogicalH);
-                g.offX = (w - kLogicalW * g.scale) / 2.f;
-                g.offY = (h - kLogicalH * g.scale) / 2.f;
+                g.scale = g.dpi / 96.0f;
+                g.offX = g.offY = 0.f;
+                gW = static_cast<int>(w / g.scale);
+                gH = static_cast<int>(h / g.scale);
+                Relayout();
+                g.scroll = std::clamp(g.scroll, 0, MaxScroll());
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             return 0;
