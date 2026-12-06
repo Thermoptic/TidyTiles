@@ -580,6 +580,38 @@ namespace
         }
         root.SetNamedValue(L"applied-layouts", list);
         SaveObject(Cfg(L"applied-layouts.json"), root);
+
+        if (!e.custom)
+        {
+            // Remember the zone count / spacing on the template itself, otherwise switching layouts
+            // later (mouse wheel while dragging) rebuilds the template with its stored defaults.
+            auto tpl = LoadObject(Cfg(L"layout-templates.json"));
+            json::JsonArray arr = tpl.HasKey(L"layout-templates") ? tpl.GetNamedArray(L"layout-templates") : json::JsonArray{};
+            bool done = false;
+            for (uint32_t i = 0; i < arr.Size(); ++i)
+            {
+                auto o = arr.GetObjectAt(i);
+                if (Str(o, L"type") == e.type)
+                {
+                    o.SetNamedValue(L"zone-count", json::value(zoneCount));
+                    o.SetNamedValue(L"spacing", json::value(spacing));
+                    o.SetNamedValue(L"show-spacing", json::value(showSpacing));
+                    done = true;
+                }
+            }
+            if (!done)
+            {
+                json::JsonObject o;
+                o.SetNamedValue(L"type", json::value(std::wstring_view(e.type)));
+                o.SetNamedValue(L"show-spacing", json::value(showSpacing));
+                o.SetNamedValue(L"spacing", json::value(spacing));
+                o.SetNamedValue(L"zone-count", json::value(zoneCount));
+                o.SetNamedValue(L"sensitivity-radius", json::value(e.sensitivity));
+                arr.Append(o);
+            }
+            tpl.SetNamedValue(L"layout-templates", arr);
+            SaveObject(Cfg(L"layout-templates.json"), tpl);
+        }
         SetStatus(L"Applied \"" + e.title + L"\" to monitor " + std::to_wstring(m.number) + L".");
     }
 
