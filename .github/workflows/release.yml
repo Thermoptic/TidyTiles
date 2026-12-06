@@ -26,7 +26,7 @@ jobs:
 
       - name: Build and package (x64)
         shell: pwsh
-        run: ./tools/package.ps1 -Platform x64
+        run: ./tools/package.ps1 -Platform x64 -SkipEditor
 
       - name: Measure
         shell: pwsh

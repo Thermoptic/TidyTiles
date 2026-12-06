@@ -1,6 +1,5 @@
 # Builds TidyTiles and produces ready-to-run zips in out\dist:
-#   TidyTiles-<version>-<platform>.zip        lite: TidyTiles.exe (native editor built in), ~1 MB
-#   TidyTiles-<version>-<platform>-full.zip   + editor\ (WPF "advanced editor", ~160 MB), only if built
+#   TidyTiles-<version>-<platform>.zip        TidyTiles.exe (native editor built in), ~1 MB
 # Usage: powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Platform x64|ARM64] [-SkipBuild] [-SkipEditor]
 param(
     [string]$Platform = 'x64',
@@ -18,7 +17,7 @@ if (-not $SkipBuild) {
 
 $buildDir = "$root\out\$Platform\$config"
 if (-not (Test-Path "$buildDir\TidyTiles.exe")) { throw "TidyTiles.exe not found in $buildDir" }
-$hasEditor = Test-Path "$buildDir\editor\TidyTiles.Editor.exe"
+$hasEditor = $false # the release is the single native exe; the optional WPF editor is no longer packaged
 
 $version = (Select-String -Path "$root\src\common\version\version.h" -Pattern 'TIDYTILES_VERSION_STRING\s+"([^"]+)"').Matches[0].Groups[1].Value
 $distRoot = "$root\out\dist"

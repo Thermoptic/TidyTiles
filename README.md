@@ -53,7 +53,7 @@ Run `TidyTiles.exe`; it lives in the tray.
 
 Tray menu: *Open layout editor*, *Settings...*, *Start with Windows* (writes one `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 value, the only registry use, and only when you tick it), *Run as administrator* (restarts elevated after a UAC prompt),
-*Advanced layout editor (WPF)* (only if `editor\` exists), *Open config folder*, *Exit*.
+*Open config folder*, *Exit*.
 
 "Start with Windows" starts TidyTiles normally (not elevated). Autostart as administrator would need a scheduled task and is not implemented.
 
@@ -63,15 +63,14 @@ and both react to window dragging, so don't run both with zones enabled at once.
 ## What is in a build
 ```
 TidyTiles.exe                tray + zone engine + native layout editor (~1 MB)
-editor\TidyTiles.Editor.exe  optional WPF "advanced editor" (self-contained, ~160 MB; only in the -full zip)
 config\                      created on first run: settings.json, *-layouts.json, layout-meta.json, Logs\
 ```
-Two zips: `TidyTiles-<ver>-x64.zip` (lite, 0.5 MB) and `TidyTiles-<ver>-x64-full.zip` (with the WPF editor, 64 MB).
+One zip: `TidyTiles-<ver>-x64.zip` (about 0.6 MB, the whole program).
 
 ## Building
 Requirements (all free):
 - Visual Studio 2022 **Build Tools** with *Desktop development with C++* (MSVC v143 + Windows 11 SDK 26100)
-- **.NET SDK 10** (only for the optional WPF editor)
+
 - Internet access for the first NuGet restore (C++/WinRT, WIL, ModernWpfUI, System.IO.Abstractions)
 
 ```powershell
@@ -90,8 +89,8 @@ powershell -ExecutionPolicy Bypass -File tools\measure.ps1     # folder size + i
 ### Measured (v0.1.0, Windows 10 22H2, x64, one 1080p-class monitor, idle, no PowerToys zones active)
 | | |
 |---|---|
-| Zip (lite) | 0.5 MB (full with WPF editor: 64.5 MB) |
-| Unpacked | lite 1.1 MB; full 160.2 MB |
+| Zip | 0.5 MB |
+| Unpacked | 1.1 MB |
 | Native editor (only while open) | ~12 MB working set |
 | Tray process | working set 9.3 MB, private 2.1 MB |
 | Zone engine | working set ~0.4 MB after trim, **private/committed 47.6 MB** |
