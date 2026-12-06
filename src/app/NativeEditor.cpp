@@ -24,6 +24,7 @@ using std::max;
 #include <common/utils/EventWaiter.h>
 #include <common/interop/shared_constants.h>
 #include <common/LayoutColors.h>
+#include <common/LayoutMeta.h>
 #include <common/logger/logger.h>
 #include <core/LayoutConfigurator.h>
 
@@ -61,6 +62,7 @@ namespace
         int spacing = 16;
         int sensitivity = 20;
         // custom grid
+        int paletteIndex = 0; // place in the full list (6 template slots, then custom layouts): the default colour
         int rows = 0, cols = 0;
         std::vector<int> rowPct, colPct;       // sum = 10000
         std::vector<std::vector<int>> cellMap; // rows x cols of zone indices
@@ -263,9 +265,11 @@ namespace
             { L"Template: No zones", L"blank" },
         };
         auto tpl = LoadObject(Cfg(L"layout-templates.json"));
+        int customIdx = 0;
         for (const auto& t : templates)
         {
             Entry e;
+            e.paletteIndex = static_cast<int>(&t - templates);
             e.title = t.title;
             e.type = t.type;
             e.uuid = kNullGuid;
@@ -288,6 +292,10 @@ namespace
             }
             catch (...)
             {
+            }
+            if (layoutmeta::Hidden(e.type))
+            {
+                continue; // deleted (hidden) built-in layout
             }
             g.entries.push_back(e);
         }
@@ -338,6 +346,7 @@ namespace
                             e.canvasZones.push_back(RECT{ x, y, x + Num(zo, L"width"), y + Num(zo, L"height") });
                         }
                     }
+                    e.paletteIndex = 6 + customIdx++;
                     g.entries.push_back(std::move(e));
                 }
             }
@@ -767,7 +776,7 @@ namespace
         renameY = applyY - 10 - 34;
         editY = renameY - 10 - 38;
         // the preview follows the monitor's shape as far as the room above the buttons allows
-        const int room = std::max(108, editY - 18 - 68 - 16 - 112);
+        const int room = std::max(108, editY - 18 - 102 - 16 - 112);
         int wanted = 108;
         if (!g.monitors.empty() && g.currentMonitor < static_cast<int>(g.monitors.size()) && g.monitors[g.currentMonitor].width > 0)
         {
@@ -784,12 +793,14 @@ namespace
         H_NONE = -1,
         H_TILE = 0,        // 0..999: a layout card
         H_MON = 1000,      // 1000..1099
-        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN, H_EDITGRID,
+        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN, H_EDITGRID, H_GMINUS, H_GPLUS,
     };
 
     using Swatch = LayoutSwatch;
     // Per-layout colour choices (key = uuid, or the template type), cached from layout-colors.json.
     std::map<std::wstring, int> gColorOverrides;
+    std::map<std::wstring, std::wstring> gTemplateNames; // user-given names of the built-in layouts
+    int gGridCols = 36;                                  // lattice density of the grid editor
 
     std::wstring ColorKey(const Entry& e)
     {
@@ -799,12 +810,19 @@ namespace
     void LoadColorOverrides()
     {
         gColorOverrides.clear();
+        gTemplateNames.clear();
+        gGridCols = layoutmeta::GridCols();
         for (const Entry& e : g.entries)
         {
             const int o = LayoutColorOverride(ColorKey(e));
             if (o >= 0)
             {
                 gColorOverrides[ColorKey(e)] = o;
+            }
+            if (!e.custom)
+            {
+                const std::wstring n = layoutmeta::Name(e.type);
+                if (!n.empty()) gTemplateNames[e.type] = n;
             }
         }
     }
@@ -819,7 +837,7 @@ namespace
                 return LayoutSwatchAt(it->second);
             }
         }
-        return LayoutSwatchOf(entryIndex);
+        return LayoutSwatchOf(entryIndex >= 0 && entryIndex < static_cast<int>(g.entries.size()) ? g.entries[entryIndex].paletteIndex : entryIndex);
     }
 
     RECT Rc(int x, int y, int w, int h)
@@ -917,10 +935,15 @@ namespace
     bool IsTemplate() { return HasSel() && !g.entries[g.selectedEntry].custom; }
     bool CanCount() { return IsTemplate() && g.entries[g.selectedEntry].type != L"blank"; }
     bool CanSpace() { return IsTemplate() && g.entries[g.selectedEntry].type != L"blank" && g.entries[g.selectedEntry].type != L"focus"; }
-    bool CanEdit() { return HasSel() && g.entries[g.selectedEntry].custom; }
+    bool CanEdit() { return HasSel(); } // rename / delete: built-in layouts are renamed and hidden instead
 
     std::wstring DisplayName(const Entry& e)
     {
+        if (!e.custom)
+        {
+            const auto it = gTemplateNames.find(e.type);
+            if (it != gTemplateNames.end()) return it->second;
+        }
         const size_t skip = e.custom ? wcslen(L"Custom: ") : wcslen(L"Template: ");
         return e.title.size() > skip ? e.title.substr(skip) : e.title;
     }
@@ -1144,6 +1167,11 @@ namespace
                 DrawCard(G, i);
             }
             G.ResetClip();
+            if (g.entries.empty())
+            {
+                Text(G, L"No layouts. Press + NEW GRID, or right-click here to bring back the built-in ones.", 13, false, kMid,
+                     static_cast<float>(kCardsX), static_cast<float>(kCardsY), static_cast<float>(kCardsR - kCardsX), static_cast<float>(kCardsH), gp::StringAlignmentCenter);
+            }
 
             FillBox(G, static_cast<float>(kCardsX), static_cast<float>(barY), static_cast<float>(kCardsR - kCardsX), 6.f, kInk);
             Text(G, std::to_wstring(g.entries.size()) + L" layouts · each one has its own colour, every zone of a layout shares it.", 11, false, kMid, static_cast<float>(kCardsX), static_cast<float>(textY), static_cast<float>(kCardsR - kCardsX), 20);
@@ -1229,6 +1257,7 @@ namespace
             const bool tmpl = IsTemplate();
             const Entry* cur = HasSel() ? &g.entries[g.selectedEntry] : nullptr;
             Stepper(G, L"ZONES", 0, CanCount() ? std::to_wstring(cur->zoneCount) : (tmpl ? L"–" : std::to_wstring(cur ? ZoneRects(*cur, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
+            Stepper(G, L"GRID", 2, std::to_wstring(gGridCols), true, H_GMINUS, H_GPLUS);
             Stepper(G, L"SPACING", 1, cur && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*cur) > 0 ? std::to_wstring(CurrentSpacing(*cur)) + L" px" : L"off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
 
             const RECT ed = EditRect();
@@ -1274,10 +1303,13 @@ namespace
         if (In(EditRect(), p)) return HasSel() ? H_EDITGRID : H_NONE;
         if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
         if (In(DeleteRect(), p)) return CanEdit() ? H_DELETE : H_NONE;
-        for (int row = 0; row < 2; ++row)
+        for (int row = 0; row < 3; ++row)
         {
-            if (In(StepRect(row, false), p)) return (row == 0 ? CanCount() : CanSpace()) ? (row == 0 ? H_ZMINUS : H_SMINUS) : H_NONE;
-            if (In(StepRect(row, true), p)) return (row == 0 ? CanCount() : CanSpace()) ? (row == 0 ? H_ZPLUS : H_SPLUS) : H_NONE;
+            const bool on = row == 0 ? CanCount() : (row == 1 ? CanSpace() : true);
+            const int minus = row == 0 ? H_ZMINUS : (row == 1 ? H_SMINUS : H_GMINUS);
+            const int plus = row == 0 ? H_ZPLUS : (row == 1 ? H_SPLUS : H_GPLUS);
+            if (In(StepRect(row, false), p)) return on ? minus : H_NONE;
+            if (In(StepRect(row, true), p)) return on ? plus : H_NONE;
         }
         for (int k = 0; k < static_cast<int>(std::min<size_t>(g.monitors.size(), 4)); ++k)
         {
@@ -1353,13 +1385,13 @@ namespace
         {
             for (size_t i = 0; i < g.entries.size(); ++i)
             {
-                if (g.entries[i].uuid == selectUuid)
+                if (ColorKey(g.entries[i]) == selectUuid)
                 {
                     sel = static_cast<int>(i);
                 }
             }
         }
-        g.selectedEntry = std::clamp(sel, 0, static_cast<int>(g.entries.size()) - 1);
+        g.selectedEntry = g.entries.empty() ? -1 : std::clamp(sel, 0, static_cast<int>(g.entries.size()) - 1);
         g.scroll = std::clamp(g.scroll, 0, MaxScroll());
         Redraw();
     }
@@ -1424,11 +1456,18 @@ namespace
         {
             return;
         }
-        EditCustom(e.uuid, [&](json::JsonObject& layout) {
-            layout.SetNamedValue(L"name", json::value(std::wstring_view(f[0].value)));
-            return true;
-        });
-        ReloadAll(e.uuid);
+        if (e.custom)
+        {
+            EditCustom(e.uuid, [&](json::JsonObject& layout) {
+                layout.SetNamedValue(L"name", json::value(std::wstring_view(f[0].value)));
+                return true;
+            });
+        }
+        else
+        {
+            layoutmeta::Set(e.type, &f[0].value, nullptr);
+        }
+        ReloadAll(ColorKey(e));
     }
 
     void OnDelete()
@@ -1438,12 +1477,24 @@ namespace
             return;
         }
         const Entry e = g.entries[g.selectedEntry];
-        if (MessageBoxW(g.window, (L"Delete \"" + DisplayName(e) + L"\"?").c_str(), L"TidyTiles", MB_YESNO | MB_ICONQUESTION) != IDYES)
+        std::wstring question = L"Delete \"" + DisplayName(e) + L"\"?";
+        if (!e.custom)
+        {
+            question += L"\n\nBuilt-in layouts are only hidden. Right-click an empty spot in the list to bring them back.";
+        }
+        if (MessageBoxW(g.window, question.c_str(), L"TidyTiles", MB_YESNO | MB_ICONQUESTION) != IDYES)
         {
             return;
         }
-        DeleteCustom(e.uuid);
-        g.selectedEntry = 0;
+        if (e.custom)
+        {
+            DeleteCustom(e.uuid);
+        }
+        else
+        {
+            const bool yes = true;
+            layoutmeta::Set(e.type, nullptr, &yes);
+        }
         ReloadAll();
     }
 
@@ -1919,9 +1970,8 @@ namespace
         d.name = e.custom ? DisplayName(e) : DisplayName(e) + L" copy";
 
         // lattice of roughly square cells, about 40 px (at 100 %) wide
-        const double target = 40.0 * d.u;
-        d.cols = std::max(8, static_cast<int>(std::lround(d.aw / target)));
-        d.rows = std::max(6, static_cast<int>(std::lround(d.ah / target)));
+        d.cols = std::clamp(gGridCols, 8, 96);
+        d.rows = std::max(6, static_cast<int>(std::lround(d.ah / (static_cast<double>(d.aw) / d.cols))));
         for (const RECT& r : ZoneRects(e, d.aw, d.ah, 0))
         {
             Cell c{ Cx(r.left + d.ax), Cy(r.top + d.ay), Cx(r.right + d.ax), Cy(r.bottom + d.ay) };
@@ -2013,6 +2063,13 @@ namespace
         if (hit == H_CLOSE)
         {
             DestroyWindow(g.window);
+            return;
+        }
+        if (hit == H_GMINUS || hit == H_GPLUS)
+        {
+            gGridCols = std::clamp(gGridCols + (hit == H_GPLUS ? 4 : -4), 8, 96);
+            layoutmeta::SetGridCols(gGridCols);
+            Redraw();
             return;
         }
         if (hit == H_MAX)
@@ -2121,11 +2178,11 @@ namespace
         AppendMenuW(menu, MF_STRING, C_APPLY, (L"Apply to monitor " + std::to_wstring(m.number)).c_str());
         AppendMenuW(menu, MF_STRING, C_EDIT, L"Edit grid");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_RENAME, L"Rename...");
+        AppendMenuW(menu, MF_STRING, C_RENAME, L"Rename...");
         AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_DUP, L"Duplicate");
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colors), L"Change color");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING | (custom ? 0 : MF_GRAYED), C_DELETE, L"Delete grid");
+        AppendMenuW(menu, MF_STRING, C_DELETE, L"Delete grid");
 
         const int cmd = static_cast<int>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, g.window, nullptr));
         DestroyMenu(menu); // also destroys the submenu
@@ -2161,6 +2218,23 @@ namespace
                 POINT sp{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
                 ClientToScreen(hwnd, &sp);
                 OnCardMenu(hit, sp);
+            }
+            else if (hit == H_NONE)
+            {
+                const POINT lg = ToLogical(lp);
+                if (lg.x >= kCardsX && lg.x < kCardsR && lg.y >= kCardsY && lg.y < kCardsY + kCardsH)
+                {
+                    POINT sp{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+                    ClientToScreen(hwnd, &sp);
+                    HMENU menu = CreatePopupMenu();
+                    AppendMenuW(menu, MF_STRING, 1, L"Restore built-in layouts");
+                    if (TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, sp.x, sp.y, 0, hwnd, nullptr) == 1)
+                    {
+                        layoutmeta::ShowAllTemplates();
+                        ReloadAll();
+                    }
+                    DestroyMenu(menu);
+                }
             }
             return 0;
         }
@@ -2211,7 +2285,8 @@ namespace
             ScreenToClient(hwnd, &pt);
             const POINT lg{ static_cast<LONG>((pt.x - g.offX) / g.scale), static_cast<LONG>((pt.y - g.offY) / g.scale) };
             int kind = 0, index = 0;
-            if (g.dragKind == 0 && HitTest(lg) == H_NONE && !HitDivider(lg, kind, index))
+            const bool inList = lg.x >= kCardsX && lg.x < kCardsR && lg.y >= kCardsY && lg.y < kCardsY + kCardsH;
+            if (g.dragKind == 0 && !inList && HitTest(lg) == H_NONE && !HitDivider(lg, kind, index))
             {
                 return HTCAPTION;
             }

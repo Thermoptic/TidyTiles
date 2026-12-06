@@ -8,6 +8,7 @@
 #include "FancyZonesData/CustomLayouts.h"
 #include "ZonesOverlay.h"
 #include <common/LayoutColors.h>
+#include <common/LayoutMeta.h>
 #include "Settings.h"
 #include <core/FancyZonesWindowProperties.h>
 #include <core/VirtualDesktop.h>
@@ -238,15 +239,24 @@ namespace
     std::wstring LayoutDisplayName(const Layout& layout)
     {
         using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        const wchar_t* key = nullptr;
+        const wchar_t* fallback = nullptr;
         switch (layout.Type())
         {
-        case Type::Focus: return L"focus";
-        case Type::Columns: return L"columns";
-        case Type::Rows: return L"rows";
-        case Type::Grid: return L"grid";
-        case Type::PriorityGrid: return L"priority grid";
-        case Type::Blank: return L"no zones";
+        case Type::Focus: key = L"focus"; fallback = L"focus"; break;
+        case Type::Columns: key = L"columns"; fallback = L"columns"; break;
+        case Type::Rows: key = L"rows"; fallback = L"rows"; break;
+        case Type::Grid: key = L"grid"; fallback = L"grid"; break;
+        case Type::PriorityGrid: key = L"priority-grid"; fallback = L"priority grid"; break;
+        case Type::Blank: key = L"blank"; fallback = L"no zones"; break;
         default: break;
+        }
+        if (key)
+        {
+            std::wstring n = layoutmeta::Name(key);
+            if (n.empty()) return fallback;
+            for (auto& c : n) c = static_cast<wchar_t>(towlower(c));
+            return n;
         }
         if (auto data = CustomLayouts::instance().GetCustomLayoutData(layout.Id()); data.has_value())
         {

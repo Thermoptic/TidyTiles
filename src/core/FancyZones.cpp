@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FancyZones.h"
+#include <common/LayoutMeta.h>
 
 #include <common/interop/shared_constants.h>
 #include <common/logger/logger.h>
@@ -70,12 +71,31 @@ namespace
 {
     // Presets the mouse wheel cycles through while dragging, in exactly the order the layout editor
     // lists them: the six templates first, then the custom layouts as they appear in custom-layouts.json.
+    const wchar_t* TemplateKey(FancyZonesDataTypes::ZoneSetLayoutType type) noexcept
+    {
+        using Type = FancyZonesDataTypes::ZoneSetLayoutType;
+        switch (type)
+        {
+        case Type::Focus: return L"focus";
+        case Type::Columns: return L"columns";
+        case Type::Rows: return L"rows";
+        case Type::Grid: return L"grid";
+        case Type::PriorityGrid: return L"priority-grid";
+        case Type::Blank: return L"blank";
+        default: return L"";
+        }
+    }
+
     std::vector<LayoutData> WheelPresets() noexcept
     {
         using Type = FancyZonesDataTypes::ZoneSetLayoutType;
         std::vector<LayoutData> presets;
         for (const Type type : { Type::Focus, Type::Columns, Type::Rows, Type::Grid, Type::PriorityGrid, Type::Blank })
         {
+            if (layoutmeta::Hidden(TemplateKey(type)))
+            {
+                continue; // deleted in the editor
+            }
             // layout-templates.json only exists once a template was customised: fall back to the defaults
             LayoutData layout = LayoutTemplates::instance().GetLayout(type).value_or(LayoutData{ .type = type });
             layout.uuid = GUID_NULL;
@@ -1833,7 +1853,10 @@ void FancyZones::SwitchLayout(WorkArea* workArea, const LayoutData& layout) noex
     }
     else if (layout.type != FancyZonesDataTypes::ZoneSetLayoutType::Custom)
     {
-        workArea->ShowLayoutNameLabel(TemplateName(layout.type));
+        {
+            const std::wstring custom = layoutmeta::Name(TemplateKey(layout.type));
+            workArea->ShowLayoutNameLabel(custom.empty() ? std::wstring(TemplateName(layout.type)) : custom);
+        }
     }
 }
 

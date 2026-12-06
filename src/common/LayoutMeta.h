@@ -1,0 +1,152 @@
+#pragma once
+// Small per-layout extras kept in <config>\layout-meta.json:
+//   { "grid-cols": 36, "layouts": { "<uuid or template type>": { "name": "...", "hidden": true } } }
+// Templates (focus, columns, ...) cannot really be deleted or renamed in the data files the core reads,
+// so "delete" hides them and "rename" is a display name.
+#include <filesystem>
+#include <string>
+#include <common/SettingsAPI/settings_helpers.h>
+#include <common/utils/json.h>
+
+namespace layoutmeta
+{
+    inline std::filesystem::path Path()
+    {
+        return std::filesystem::path(PTSettingsHelper::get_root_save_folder_location()) / L"layout-meta.json";
+    }
+
+    inline json::JsonObject Load()
+    {
+        try
+        {
+            auto o = json::from_file(Path().wstring());
+            if (o) return *o;
+        }
+        catch (...)
+        {
+        }
+        return json::JsonObject{};
+    }
+
+    inline void Save(const json::JsonObject& o)
+    {
+        try
+        {
+            const std::filesystem::path p = Path();
+            const std::filesystem::path tmp = p.wstring() + L".tmp";
+            json::to_file(tmp.wstring(), o);
+            MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        }
+        catch (...)
+        {
+        }
+    }
+
+    inline json::JsonObject Layouts(const json::JsonObject& root)
+    {
+        try
+        {
+            if (root.HasKey(L"layouts")) return root.GetNamedObject(L"layouts");
+        }
+        catch (...)
+        {
+        }
+        return json::JsonObject{};
+    }
+
+    inline std::wstring Name(const std::wstring& key)
+    {
+        try
+        {
+            auto l = Layouts(Load());
+            if (l.HasKey(winrt::hstring(key)))
+            {
+                auto e = l.GetNamedObject(winrt::hstring(key));
+                if (e.HasKey(L"name")) return e.GetNamedString(L"name").c_str();
+            }
+        }
+        catch (...)
+        {
+        }
+        return L"";
+    }
+
+    inline bool Hidden(const std::wstring& key)
+    {
+        try
+        {
+            auto l = Layouts(Load());
+            if (l.HasKey(winrt::hstring(key)))
+            {
+                auto e = l.GetNamedObject(winrt::hstring(key));
+                return e.HasKey(L"hidden") && e.GetNamedBoolean(L"hidden");
+            }
+        }
+        catch (...)
+        {
+        }
+        return false;
+    }
+
+    // name empty: remove the custom name; hidden: set/clear the flag. Pass nullptr to leave a field alone.
+    inline void Set(const std::wstring& key, const std::wstring* name, const bool* hidden)
+    {
+        try
+        {
+            auto root = Load();
+            auto layouts = Layouts(root);
+            json::JsonObject e;
+            if (layouts.HasKey(winrt::hstring(key))) e = layouts.GetNamedObject(winrt::hstring(key));
+            if (name)
+            {
+                if (name->empty()) { if (e.HasKey(L"name")) e.Remove(L"name"); }
+                else e.SetNamedValue(L"name", json::value(std::wstring_view(*name)));
+            }
+            if (hidden)
+            {
+                if (*hidden) e.SetNamedValue(L"hidden", json::value(true));
+                else if (e.HasKey(L"hidden")) e.Remove(L"hidden");
+            }
+            layouts.SetNamedValue(winrt::hstring(key), e);
+            root.SetNamedValue(L"layouts", layouts);
+            Save(root);
+        }
+        catch (...)
+        {
+        }
+    }
+
+    inline void ShowAllTemplates()
+    {
+        for (const wchar_t* t : { L"focus", L"columns", L"rows", L"grid", L"priority-grid", L"blank" })
+        {
+            const bool no = false;
+            if (Hidden(t)) Set(t, nullptr, &no);
+        }
+    }
+
+    // How many lattice columns the edit mode draws across the work area.
+    inline int GridCols()
+    {
+        try
+        {
+            auto root = Load();
+            if (root.HasKey(L"grid-cols"))
+            {
+                const int v = static_cast<int>(root.GetNamedNumber(L"grid-cols"));
+                if (v >= 8 && v <= 96) return v;
+            }
+        }
+        catch (...)
+        {
+        }
+        return 36;
+    }
+
+    inline void SetGridCols(int cols)
+    {
+        auto root = Load();
+        root.SetNamedValue(L"grid-cols", json::value(cols));
+        Save(root);
+    }
+}
