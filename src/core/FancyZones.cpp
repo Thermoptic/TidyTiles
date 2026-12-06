@@ -108,6 +108,29 @@ namespace
                 presets.push_back(layout.value());
             }
         }
+
+        // Same order as the list in the editor (layout-meta.json "order", set by dragging the cards);
+        // layouts it doesn't mention keep their natural order at the end.
+        const auto order = layoutmeta::Order();
+        if (!order.empty())
+        {
+            auto rank = [&order](const LayoutData& layout) {
+                std::wstring key;
+                if (layout.type == Type::Custom)
+                {
+                    wchar_t buf[64]{};
+                    StringFromGUID2(layout.uuid, buf, 64);
+                    key = buf;
+                    for (auto& c : key) c = static_cast<wchar_t>(towupper(c));
+                }
+                else
+                {
+                    key = TemplateKey(layout.type);
+                }
+                return static_cast<size_t>(std::find(order.begin(), order.end(), key) - order.begin());
+            };
+            std::stable_sort(presets.begin(), presets.end(), [&rank](const LayoutData& a, const LayoutData& b) { return rank(a) < rank(b); });
+        }
         return presets;
     }
 
@@ -1785,6 +1808,11 @@ void FancyZones::CycleLayoutByWheel(bool reverse) noexcept
     {
         return;
     }
+
+    // Read the layouts from disk again: the editor may have deleted, renamed or added some since
+    // they were last loaded, and stepping onto a layout that no longer exists changes nothing.
+    CustomLayouts::instance().LoadData();
+    LayoutTemplates::instance().LoadData();
 
     const auto layout = NextWheelLayout(*workArea, reverse);
     if (layout.has_value())
