@@ -1081,13 +1081,17 @@ namespace
     void Text(gp::Graphics& G, const std::wstring& s, float size, bool bold, gp::Color c, float x, float y, float w, float h,
               gp::StringAlignment ha = gp::StringAlignmentNear, gp::StringAlignment va = gp::StringAlignmentCenter)
     {
-        gp::Font font(UiFont(), size, bold ? gp::FontStyleBold : gp::FontStyleRegular, gp::UnitPixel);
+        // house style: every text is bold and upper case
+        (void)bold;
+        std::wstring upper = s;
+        for (auto& ch : upper) ch = static_cast<wchar_t>(towupper(ch));
+        gp::Font font(UiFont(), size, gp::FontStyleBold, gp::UnitPixel);
         gp::StringFormat fmt(gp::StringFormatFlagsNoWrap);
         fmt.SetAlignment(ha);
         fmt.SetLineAlignment(va);
         fmt.SetTrimming(gp::StringTrimmingEllipsisCharacter);
         gp::SolidBrush b(c);
-        G.DrawString(s.c_str(), -1, &font, gp::RectF(x, y, w, h), &fmt, &b);
+        G.DrawString(upper.c_str(), -1, &font, gp::RectF(x, y, w, h), &fmt, &b);
     }
 
     void Text(gp::Graphics& G, const std::wstring& s, float size, bool bold, gp::Color c, const RECT& rc,
@@ -2603,7 +2607,7 @@ namespace
             const auto it = gColorOverrides.find(ColorKey(e));
             return it == gColorOverrides.end() ? -1 : it->second;
         }();
-        AppendMenuW(colors, MF_STRING | (current < 0 ? MF_CHECKED : 0), C_COLOR_DEFAULT, L"Default");
+        AppendMenuW(colors, MF_STRING | (current < 0 ? MF_CHECKED : 0), C_COLOR_DEFAULT, L"DEFAULT");
         AppendMenuW(colors, MF_SEPARATOR, 0, nullptr);
         HDC screen = GetDC(nullptr);
         for (int i = 0; i < LayoutSwatchCount; ++i)
@@ -2623,7 +2627,9 @@ namespace
             MENUITEMINFOW mi{ sizeof(mi) };
             mi.fMask = MIIM_ID | MIIM_STRING | MIIM_BITMAP | MIIM_STATE;
             mi.wID = C_COLOR + i;
-            mi.dwTypeData = const_cast<LPWSTR>(LayoutSwatchName(i));
+            std::wstring colorName = LayoutSwatchName(i);
+            for (auto& ch : colorName) ch = static_cast<wchar_t>(towupper(ch));
+            mi.dwTypeData = colorName.data();
             mi.hbmpItem = bmp;
             mi.fState = current == i ? MFS_CHECKED : MFS_UNCHECKED;
             InsertMenuItemW(colors, static_cast<UINT>(-1), TRUE, &mi);
@@ -2631,14 +2637,14 @@ namespace
         ReleaseDC(nullptr, screen);
 
         const Monitor& m = g.monitors[g.currentMonitor];
-        AppendMenuW(menu, MF_STRING, C_APPLY, (L"Apply to monitor " + std::to_wstring(m.number)).c_str());
-        AppendMenuW(menu, MF_STRING, C_EDIT, L"Edit grid");
+        AppendMenuW(menu, MF_STRING, C_APPLY, (L"APPLY TO MONITOR " + std::to_wstring(m.number)).c_str());
+        AppendMenuW(menu, MF_STRING, C_EDIT, L"EDIT GRID");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, C_RENAME, L"Rename...");
-        AppendMenuW(menu, MF_STRING | (e.type == L"blank" ? MF_GRAYED : 0), C_DUP, L"Make a copy");
-        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colors), L"Change color");
+        AppendMenuW(menu, MF_STRING, C_RENAME, L"RENAME...");
+        AppendMenuW(menu, MF_STRING | (e.type == L"blank" ? MF_GRAYED : 0), C_DUP, L"MAKE A COPY");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(colors), L"CHANGE COLOR");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, C_DELETE, L"Delete grid");
+        AppendMenuW(menu, MF_STRING, C_DELETE, L"DELETE GRID");
 
         const int cmd = static_cast<int>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, g.window, nullptr));
         DestroyMenu(menu); // also destroys the submenu
@@ -2684,7 +2690,7 @@ namespace
                     POINT sp{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
                     ClientToScreen(hwnd, &sp);
                     HMENU menu = CreatePopupMenu();
-                    AppendMenuW(menu, MF_STRING, 1, L"Restore built-in layouts");
+                    AppendMenuW(menu, MF_STRING, 1, L"RESTORE BUILT-IN LAYOUTS");
                     if (TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, sp.x, sp.y, 0, hwnd, nullptr) == 1)
                     {
                         layoutmeta::ShowAllTemplates();

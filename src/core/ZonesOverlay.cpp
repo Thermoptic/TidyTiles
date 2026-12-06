@@ -533,7 +533,7 @@ ZonesOverlay::RenderResult ZonesOverlay::Render()
             labelAlpha *= animationAlpha;
 
             IDWriteTextFormat* nameFormat = nullptr;
-            writeFactory->CreateTextFormat(NonLocalizable::SegoeUiFont, nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, m_layoutNameLabel->fontSize, L"en-US", &nameFormat);
+            writeFactory->CreateTextFormat(NonLocalizable::SegoeUiFont, nullptr, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, m_layoutNameLabel->fontSize, L"en-US", &nameFormat);
 
             IDWriteTextLayout* nameLayout = nullptr;
             const float clientWidth = static_cast<float>(m_clientRect.right - m_clientRect.left);
@@ -760,7 +760,7 @@ void ZonesOverlay::DrawSwatchText(IDWriteFactory* factory, const DrawableRect& z
     // number, top left: "01"
     wchar_t num[16];
     swprintf_s(num, L"%02u", static_cast<unsigned>(zone.id + 1));
-    if (auto f = makeFormat(numSize, DWRITE_FONT_WEIGHT_NORMAL))
+    if (auto f = makeFormat(numSize, DWRITE_FONT_WEIGHT_BOLD))
     {
         m_renderTarget->DrawTextW(num, static_cast<UINT32>(wcslen(num)), f, D2D1::RectF(x, zone.rect.top + pad, zone.rect.right - pad, zone.rect.top + pad + numSize * 1.5f), brush);
         f->Release();
@@ -777,7 +777,7 @@ void ZonesOverlay::DrawSwatchText(IDWriteFactory* factory, const DrawableRect& z
             m_renderTarget->DrawTextW(L"HEX", 3, fb, D2D1::RectF(x, top, zone.rect.right - pad, top + hexSize * 1.5f), brush);
             fb->Release();
         }
-        if (auto fr = makeFormat(hexSize, DWRITE_FONT_WEIGHT_NORMAL))
+        if (auto fr = makeFormat(hexSize, DWRITE_FONT_WEIGHT_BOLD))
         {
             m_renderTarget->DrawTextW(zone.hex.c_str(), static_cast<UINT32>(zone.hex.size()), fr, D2D1::RectF(x, top + hexSize * 1.4f, zone.rect.right - pad, top + hexSize * 2.9f), brush);
             fr->Release();
@@ -789,11 +789,11 @@ void ZonesOverlay::DrawSwatchText(IDWriteFactory* factory, const DrawableRect& z
     {
         const float avail = h - pad * 2.f - numSize * 2.f - hexBlock - (hexBlock > 0.f ? pad * 0.6f : 0.f);
         float size = std::clamp(w * 0.28f, 14.f, 96.f);
-        size = (std::min)(size, avail / (static_cast<float>(zone.layoutName.size()) * 0.5f));
+        size = (std::min)(size, avail / (static_cast<float>(zone.layoutName.size()) * 0.68f));
         size = (std::min)(size, w - pad * 2.f);
         if (size >= 12.f && avail > size)
         {
-            if (auto f = makeFormat(size, DWRITE_FONT_WEIGHT_LIGHT))
+            if (auto f = makeFormat(size, DWRITE_FONT_WEIGHT_BOLD))
             {
                 const float baseY = zone.rect.bottom - pad - hexBlock - (hexBlock > 0.f ? pad * 0.6f : 0.f);
                 D2D1_MATRIX_3X2_F old;

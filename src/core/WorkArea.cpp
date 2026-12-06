@@ -255,13 +255,13 @@ namespace
         {
             std::wstring n = layoutmeta::Name(key);
             if (n.empty()) return fallback;
-            for (auto& c : n) c = static_cast<wchar_t>(towlower(c));
+            for (auto& c : n) c = static_cast<wchar_t>(towupper(c));
             return n;
         }
         if (auto data = CustomLayouts::instance().GetCustomLayoutData(layout.Id()); data.has_value())
         {
             std::wstring n = data->name;
-            for (auto& c : n) c = static_cast<wchar_t>(towlower(c));
+            for (auto& c : n) c = static_cast<wchar_t>(towupper(c));
             return n;
         }
         return L"";
@@ -311,7 +311,9 @@ void WorkArea::ShowLayoutNameLabel(const std::wstring& name)
             .durationMillis = settings.layoutNameLabelDuration,
             .placement = settings.layoutNameLabelPlacement,
         };
-        m_zonesOverlay->ShowLayoutName(name, options);
+        std::wstring upper = name;
+        for (auto& c : upper) c = static_cast<wchar_t>(towupper(c));
+        m_zonesOverlay->ShowLayoutName(upper, options);
     }
 }
 
