@@ -491,8 +491,11 @@ namespace
 
     int CurrentSpacing(const Entry& e)
     {
-        (void)e;
-        return 0; // zones follow the grid lines exactly, there is no spacing option
+        if (e.custom)
+        {
+            return e.showSpacing ? e.spacing : 0;
+        }
+        return e.showSpacing ? e.spacing : 0;
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -518,9 +521,13 @@ namespace
         const Monitor& m = g.monitors[g.currentMonitor];
 
         int zoneCount = e.zoneCount;
-        const int spacing = 0; // zones follow the grid lines exactly
-        const bool showSpacing = false;
-        if (e.custom)
+        int spacing = e.spacing;
+        bool showSpacing = e.showSpacing;
+        if (!e.custom)
+        {
+            showSpacing = e.spacing > 0;
+        }
+        else
         {
             zoneCount = static_cast<int>(ZoneRects(e, 1000, 1000, 0).size());
         }
@@ -790,7 +797,7 @@ namespace
         renameY = applyY - 10 - 34;
         editY = renameY - 10 - 38;
         // the preview follows the monitor's shape as far as the room above the buttons allows
-        const int room = std::max(108, editY - 18 - 102 - 16 - 112);
+        const int room = std::max(108, editY - 18 - 102 - 16 - 146);
         int wanted = 108;
         if (!g.monitors.empty() && g.currentMonitor < static_cast<int>(g.monitors.size()) && g.monitors[g.currentMonitor].width > 0)
         {
@@ -1311,8 +1318,9 @@ namespace
             const bool tmpl = IsTemplate();
             const Entry* cur = HasSel() ? &g.entries[g.selectedEntry] : nullptr;
             Stepper(G, L"ZONES", 0, CanCount() ? std::to_wstring(cur->zoneCount) : (tmpl ? L"–" : std::to_wstring(cur ? ZoneRects(*cur, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
-            Stepper(G, L"GRID", 1, std::to_wstring(gGridCols), true, H_GMINUS, H_GPLUS);
-            Stepper(G, L"OPACITY", 2, std::to_wstring(gOpacity), true, H_OMINUS, H_OPLUS);
+            Stepper(G, L"GRID", 2, std::to_wstring(gGridCols), true, H_GMINUS, H_GPLUS);
+            Stepper(G, L"OPACITY", 3, std::to_wstring(gOpacity), true, H_OMINUS, H_OPLUS);
+            Stepper(G, L"SPACING", 1, cur && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*cur) > 0 ? std::to_wstring(CurrentSpacing(*cur)) + L" px" : L"off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
 
             const RECT ed = EditRect();
             const bool eg = HasSel();
@@ -1357,11 +1365,11 @@ namespace
         if (In(EditRect(), p)) return HasSel() ? H_EDITGRID : H_NONE;
         if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
         if (In(DeleteRect(), p)) return CanEdit() ? H_DELETE : H_NONE;
-        for (int row = 0; row < 3; ++row)
+        for (int row = 0; row < 4; ++row)
         {
-            const bool on = row == 0 ? CanCount() : true;
-            const int minus = row == 0 ? H_ZMINUS : (row == 1 ? H_GMINUS : H_OMINUS);
-            const int plus = row == 0 ? H_ZPLUS : (row == 1 ? H_GPLUS : H_OPLUS);
+            const bool on = row == 0 ? CanCount() : (row == 1 ? CanSpace() : true);
+            const int minus = row == 0 ? H_ZMINUS : (row == 1 ? H_SMINUS : (row == 2 ? H_GMINUS : H_OMINUS));
+            const int plus = row == 0 ? H_ZPLUS : (row == 1 ? H_SPLUS : (row == 2 ? H_GPLUS : H_OPLUS));
             if (In(StepRect(row, false), p)) return on ? minus : H_NONE;
             if (In(StepRect(row, true), p)) return on ? plus : H_NONE;
         }
