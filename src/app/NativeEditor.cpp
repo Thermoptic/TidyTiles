@@ -2955,9 +2955,17 @@ namespace NativeEditor
         if (saved.valid)
         {
             const RECT sr{ saved.x, saved.y, saved.x + saved.w, saved.y + saved.h };
-            if (MonitorFromRect(&sr, MONITOR_DEFAULTTONULL))
+            if (saved.hasPos && MonitorFromRect(&sr, MONITOR_DEFAULTTONULL))
             {
                 wx = saved.x, wy = saved.y, ww = std::max(saved.w, S(720)), wh = std::max(saved.h, S(540));
+            }
+            else if (!saved.hasPos)
+            {
+                // shipped default: the saved size, centred on the monitor (and never larger than it)
+                ww = std::min(std::max(saved.w, S(720)), static_cast<int>(target.width));
+                wh = std::min(std::max(saved.h, S(540)), static_cast<int>(target.height));
+                wx = target.left + (target.width - ww) / 2;
+                wy = target.top + (target.height - wh) / 2;
             }
         }
         g.window = CreateWindowExW(WS_EX_APPWINDOW, kClass, L"TidyTiles - layouts", style, wx, wy, ww, wh,

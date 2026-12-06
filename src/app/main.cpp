@@ -161,8 +161,55 @@ namespace
     }
 }
 
+namespace
+{
+    // The layouts, order, colours and settings every fresh install starts with. Each file is only written
+    // when it does not exist yet, so nothing the user has changed is ever overwritten.
+    void SeedDefaultConfig()
+    {
+        struct Seed
+        {
+            const wchar_t* file;
+            const char* json;
+        };
+        static const Seed seeds[] = {
+            { L"custom-layouts.json",
+              R"JSON({"custom-layouts":[{"uuid":"{B5166C05-6E1A-41C1-8281-3E4982455A7C}","name":"Focus","type":"canvas","info":{"ref-width":1440,"ref-height":870,"zones":[{"X":111,"Y":84,"width":1218,"height":674}],"sensitivity-radius":20}},{"uuid":"{FB4FE533-76F7-42AF-9C61-FCFE31E83825}","name":"Grid","type":"canvas","info":{"ref-width":1440,"ref-height":870,"zones":[{"X":0,"Y":0,"width":463,"height":870},{"X":463,"Y":0,"width":977,"height":435},{"X":463,"Y":435,"width":977,"height":435}],"sensitivity-radius":20,"show-spacing":true,"spacing":20}},{"uuid":"{3674BDBD-96E4-4576-A68C-759C4D8B9215}","name":"Akimbo","type":"canvas","info":{"ref-width":1000,"ref-height":1000,"zones":[{"X":0,"Y":0,"width":500,"height":1000},{"X":500,"Y":0,"width":500,"height":1000}],"sensitivity-radius":20,"show-spacing":true,"spacing":20}},{"uuid":"{1C27824C-F69A-47DE-91A8-CEC6872EDC94}","name":"Columns","type":"canvas","info":{"ref-width":1440,"ref-height":870,"zones":[{"X":0,"Y":0,"width":489,"height":870},{"X":489,"Y":0,"width":462,"height":870},{"X":951,"Y":0,"width":489,"height":870}],"sensitivity-radius":20,"show-spacing":true,"spacing":16}}]})JSON" },
+            { L"layout-colors.json",
+              R"JSON({"{B5166C05-6E1A-41C1-8281-3E4982455A7C}":0,"{FB4FE533-76F7-42AF-9C61-FCFE31E83825}":3,"{1C27824C-F69A-47DE-91A8-CEC6872EDC94}":1})JSON" },
+            // the window has a size but no position: it opens centred on the screen
+            { L"layout-meta.json",
+              R"JSON({"layouts":{"blank":{"hidden":true},"focus":{"hidden":true},"grid":{"hidden":true},"columns":{"hidden":true}},"grid-cols":56,"order":["{B5166C05-6E1A-41C1-8281-3E4982455A7C}","rows","{FB4FE533-76F7-42AF-9C61-FCFE31E83825}","{1C27824C-F69A-47DE-91A8-CEC6872EDC94}","priority-grid","{3674BDBD-96E4-4576-A68C-759C4D8B9215}"],"window":{"w":1212,"h":770,"max":false},"opacity":20})JSON" },
+            { L"layout-templates.json",
+              R"JSON({"layout-templates":[{"type":"blank","show-spacing":false,"spacing":0,"zone-count":0,"sensitivity-radius":0},{"type":"focus","show-spacing":false,"spacing":0,"zone-count":3,"sensitivity-radius":20},{"type":"columns","show-spacing":true,"spacing":16,"zone-count":3,"sensitivity-radius":20},{"type":"rows","show-spacing":true,"spacing":16,"zone-count":3,"sensitivity-radius":20},{"type":"grid","show-spacing":true,"spacing":16,"zone-count":3,"sensitivity-radius":20},{"type":"priority-grid","show-spacing":true,"spacing":16,"zone-count":3,"sensitivity-radius":20}]})JSON" },
+            // new monitors start with the first layout of the list (Focus); portrait ones with rows
+            { L"default-layouts.json",
+              R"JSON({"default-layouts":[{"monitor-configuration":"vertical","layout":{"uuid":"","type":"rows","show-spacing":true,"spacing":16,"zone-count":3,"sensitivity-radius":20}},{"monitor-configuration":"horizontal","layout":{"uuid":"{B5166C05-6E1A-41C1-8281-3E4982455A7C}","type":"custom","show-spacing":false,"spacing":16,"zone-count":1,"sensitivity-radius":20}}]})JSON" },
+        };
+
+        const std::filesystem::path root(PTSettingsHelper::get_root_save_folder_location());
+        std::error_code ec;
+        std::filesystem::create_directories(root, ec);
+        for (const Seed& s : seeds)
+        {
+            const std::filesystem::path path = root / s.file;
+            if (std::filesystem::exists(path, ec))
+            {
+                continue;
+            }
+            if (HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr); h != INVALID_HANDLE_VALUE)
+            {
+                DWORD written = 0;
+                WriteFile(h, s.json, static_cast<DWORD>(strlen(s.json)), &written, nullptr);
+                CloseHandle(h);
+            }
+        }
+    }
+}
+
 int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int)
 {
+    SeedDefaultConfig();
     const Args args = ParseArgs();
     if (args.core)
     {

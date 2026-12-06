@@ -38,6 +38,11 @@ with its own editor, built into a single ~1 MB exe.
 | **Portable** | All settings, layouts and logs are JSON files in `config\` next to the exe. Nothing is written to `%APPDATA%`, `%LOCALAPPDATA%` or the registry unless you tick *Start with Windows*. |
 | **Robust tray app** | Lives in the tray. If the zone engine ever crashes it is restarted automatically. Can run elevated to snap elevated windows. |
 
+## First run
+A fresh install starts with a ready-made set of layouts (Focus, Rows, Grid, Columns, Priority grid, Akimbo) in a chosen order and
+colours, the overlay opacity and lattice density preset, and the editor opens centred. These defaults are written to `config\`
+only for files that do not exist yet, so your own changes are never overwritten; delete a file in `config\` to get its default back.
+
 ## Using it
 
 Run `TidyTiles.exe`; it lives in the tray.

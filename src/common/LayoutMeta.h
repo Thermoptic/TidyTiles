@@ -160,7 +160,8 @@ namespace layoutmeta
     }
 
     // Position and size of the main window ("window": {x,y,w,h,max}), restored on the next start.
-    struct WindowState { int x = 0, y = 0, w = 0, h = 0; bool maximized = false; bool valid = false; };
+    // hasPos is false for the shipped defaults: they only carry a size and the window opens centred.
+    struct WindowState { int x = 0, y = 0, w = 0, h = 0; bool maximized = false; bool valid = false; bool hasPos = false; };
 
     inline WindowState GetWindowState()
     {
@@ -171,8 +172,12 @@ namespace layoutmeta
             if (root.HasKey(L"window"))
             {
                 auto o = root.GetNamedObject(L"window");
-                s.x = static_cast<int>(o.GetNamedNumber(L"x"));
-                s.y = static_cast<int>(o.GetNamedNumber(L"y"));
+                if (o.HasKey(L"x") && o.HasKey(L"y"))
+                {
+                    s.x = static_cast<int>(o.GetNamedNumber(L"x"));
+                    s.y = static_cast<int>(o.GetNamedNumber(L"y"));
+                    s.hasPos = true;
+                }
                 s.w = static_cast<int>(o.GetNamedNumber(L"w"));
                 s.h = static_cast<int>(o.GetNamedNumber(L"h"));
                 s.maximized = o.HasKey(L"max") && o.GetNamedBoolean(L"max");
