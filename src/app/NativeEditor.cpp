@@ -750,7 +750,7 @@ namespace
         H_NONE = -1,
         H_TILE = 0,        // 0..999: a layout card
         H_MON = 1000,      // 1000..1099
-        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN,
+        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN, H_EDITGRID,
     };
 
     using Swatch = LayoutSwatch;
@@ -835,9 +835,10 @@ namespace
     }
     RECT PreviewRect() { return Rc(650, 112, 194, 108); }
     RECT StepRect(int row, bool plus) { return Rc(plus ? 818 : 748, 238 + row * 34 + 4, 26, 26); }
-    RECT RenameRect() { return Rc(650, 322, 95, 38); }
-    RECT DeleteRect() { return Rc(749, 322, 95, 38); }
-    RECT ApplyRect() { return Rc(650, 374, 194, 66); }
+    RECT EditRect() { return Rc(650, 322, 194, 38); }
+    RECT RenameRect() { return Rc(650, 368, 95, 34); }
+    RECT DeleteRect() { return Rc(749, 368, 95, 34); }
+    RECT ApplyRect() { return Rc(650, 414, 194, 60); }
     RECT NewRect() { return Rc(36, 504, 128, 34); }
 
     bool HasSel() { return g.selectedEntry >= 0 && g.selectedEntry < static_cast<int>(g.entries.size()); }
@@ -1156,6 +1157,12 @@ namespace
             Stepper(G, L"ZONES", 0, CanCount() ? std::to_wstring(cur->zoneCount) : (tmpl ? L"–" : std::to_wstring(cur ? ZoneRects(*cur, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
             Stepper(G, L"SPACING", 1, cur && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*cur) > 0 ? std::to_wstring(CurrentSpacing(*cur)) + L" px" : L"off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
 
+            const RECT ed = EditRect();
+            const bool eg = HasSel();
+            if (eg && g.hover == H_EDITGRID) FillBox(G, ed, kInk);
+            StrokeBox(G, ed, eg ? kInk : kFaint, 2.f);
+            Text(G, L"EDIT GRID", 11, true, eg ? (g.hover == H_EDITGRID ? kWhite : kInk) : kFaint, ed);
+
             const bool ce = CanEdit();
             const RECT rn = RenameRect(), dl = DeleteRect();
             if (ce && g.hover == H_RENAME) FillBox(G, rn, kInk);
@@ -1190,6 +1197,7 @@ namespace
         }
         if (In(NewRect(), p)) return H_NEW;
         if (In(ApplyRect(), p)) return H_APPLY;
+        if (In(EditRect(), p)) return HasSel() ? H_EDITGRID : H_NONE;
         if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
         if (In(DeleteRect(), p)) return CanEdit() ? H_DELETE : H_NONE;
         for (int row = 0; row < 2; ++row)
@@ -1365,6 +1373,551 @@ namespace
         ReloadAll();
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Full-screen grid editor ("Edit Grid"). The screen is dimmed, a lattice is drawn over the work
+    // area and zones snap to it. Zones are saved as a canvas layout (reference size = work area).
+    // ---------------------------------------------------------------------------------------------
+
+    namespace ge
+    {
+        struct Cell
+        {
+            int x0, y0, x1, y1; // lattice units, x1/y1 exclusive
+        };
+
+        enum { M_L = 1, M_R = 2, M_T = 4, M_B = 8 };
+        enum { B_NONE = 0, B_CANCEL, B_SAVE, B_ADD, B_DELETE };
+
+        struct Ed
+        {
+            HWND wnd = nullptr;
+            HDC mem = nullptr;
+            HBITMAP dib = nullptr;
+            void* bits = nullptr;
+            int monX = 0, monY = 0, W = 0, H = 0; // the whole monitor (dimmed)
+            int ax = 0, ay = 0, aw = 0, ah = 0;   // work area inside the window
+            float u = 1.f;
+            int cols = 0, rows = 0;
+            std::vector<Cell> zones;
+            std::vector<std::vector<Cell>> undo;
+            int sel = -1;
+            Swatch sw{};
+            std::wstring name, uuid;
+            int sensitivity = 20;
+            bool done = false, saved = false;
+            int dragMode = 0; // 0 none, 1 move, 2 resize
+            int dragMask = 0;
+            POINT dragStart{};
+            Cell dragOrig{};
+            int hoverBtn = B_NONE;
+            int hoverZone = -1;
+        } d;
+
+        int Px(int cx) { return d.ax + static_cast<int>(std::llround(static_cast<double>(cx) * d.aw / d.cols)); }
+        int Py(int cy) { return d.ay + static_cast<int>(std::llround(static_cast<double>(cy) * d.ah / d.rows)); }
+        int Cx(int px) { return std::clamp(static_cast<int>(std::llround((px - d.ax) * static_cast<double>(d.cols) / d.aw)), 0, d.cols); }
+        int Cy(int py) { return std::clamp(static_cast<int>(std::llround((py - d.ay) * static_cast<double>(d.rows) / d.ah)), 0, d.rows); }
+        RECT RectOf(const Cell& c) { return RECT{ Px(c.x0), Py(c.y0), Px(c.x1), Py(c.y1) }; }
+
+        RECT BtnRect(int id)
+        {
+            const int w = static_cast<int>(132 * d.u), h = static_cast<int>(40 * d.u), m = static_cast<int>(24 * d.u), gap = static_cast<int>(10 * d.u);
+            const int y = d.ay + d.ah - m - h;
+            switch (id)
+            {
+            case B_SAVE: return RECT{ d.ax + d.aw - m - w, y, d.ax + d.aw - m, y + h };
+            case B_CANCEL: return RECT{ d.ax + d.aw - m - 2 * w - gap, y, d.ax + d.aw - m - w - gap, y + h };
+            case B_ADD: return RECT{ d.ax + m, y, d.ax + m + w, y + h };
+            default: return RECT{ d.ax + m + w + gap, y, d.ax + m + 2 * w + gap, y + h };
+            }
+        }
+
+        int HitButton(POINT p)
+        {
+            for (int id = B_CANCEL; id <= B_DELETE; ++id)
+            {
+                const RECT r = BtnRect(id);
+                if (p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom) return id;
+            }
+            return B_NONE;
+        }
+
+        // Topmost zone under the pointer (the selected one wins); `mask` says which edges are grabbed.
+        int HitZone(POINT p, int& mask)
+        {
+            const int t = static_cast<int>(7 * d.u);
+            std::vector<int> order;
+            if (d.sel >= 0) order.push_back(d.sel);
+            for (int i = static_cast<int>(d.zones.size()) - 1; i >= 0; --i)
+                if (i != d.sel) order.push_back(i);
+            for (int i : order)
+            {
+                const RECT r = RectOf(d.zones[i]);
+                if (p.x < r.left - t || p.x >= r.right + t || p.y < r.top - t || p.y >= r.bottom + t) continue;
+                const int tx = std::min<int>(t, (r.right - r.left) / 3), ty = std::min<int>(t, (r.bottom - r.top) / 3);
+                mask = 0;
+                if (std::abs(p.x - r.left) <= tx) mask |= M_L; else if (std::abs(p.x - r.right) <= tx) mask |= M_R;
+                if (std::abs(p.y - r.top) <= ty) mask |= M_T; else if (std::abs(p.y - r.bottom) <= ty) mask |= M_B;
+                // outside the rectangle without touching an edge zone: not a hit
+                if (mask == 0 && (p.x < r.left || p.x >= r.right || p.y < r.top || p.y >= r.bottom)) continue;
+                return i;
+            }
+            mask = 0;
+            return -1;
+        }
+
+        void Present()
+        {
+            POINT src{ 0, 0 }, dst{ d.monX, d.monY };
+            SIZE sz{ d.W, d.H };
+            BLENDFUNCTION bf{ AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+            HDC scr = GetDC(nullptr);
+            UpdateLayeredWindow(d.wnd, scr, &dst, &sz, d.mem, &src, 0, &bf, ULW_ALPHA);
+            ReleaseDC(nullptr, scr);
+        }
+
+        void PushUndo()
+        {
+            d.undo.push_back(d.zones);
+            if (d.undo.size() > 100) d.undo.erase(d.undo.begin());
+        }
+
+        void Paint()
+        {
+            gp::Bitmap bmp(d.W, d.H, d.W * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(d.bits));
+            gp::Graphics G(&bmp);
+            G.SetTextRenderingHint(gp::TextRenderingHintAntiAlias);
+
+            // dim the whole screen with a light grey veil
+            G.SetCompositingMode(gp::CompositingModeSourceCopy);
+            FillBox(G, 0.f, 0.f, static_cast<float>(d.W), static_cast<float>(d.H), gp::Color(206, 232, 232, 230));
+            G.SetCompositingMode(gp::CompositingModeSourceOver);
+
+            // lattice
+            G.SetSmoothingMode(gp::SmoothingModeNone);
+            gp::Pen fine(gp::Color(44, 23, 23, 23), 1.f), strong(gp::Color(86, 23, 23, 23), 1.f);
+            for (int c = 0; c <= d.cols; ++c) G.DrawLine(c % 4 == 0 ? &strong : &fine, Px(c), d.ay, Px(c), d.ay + d.ah);
+            for (int r = 0; r <= d.rows; ++r) G.DrawLine(r % 4 == 0 ? &strong : &fine, d.ax, Py(r), d.ax + d.aw, Py(r));
+            gp::Pen frame(kInk, 2.f);
+            G.DrawRectangle(&frame, d.ax, d.ay, d.aw - 1, d.ah - 1);
+            G.SetSmoothingMode(gp::SmoothingModeAntiAlias);
+
+            // zones, the selected one last so it is never hidden
+            std::vector<int> order;
+            for (int i = 0; i < static_cast<int>(d.zones.size()); ++i) if (i != d.sel) order.push_back(i);
+            if (d.sel >= 0 && d.sel < static_cast<int>(d.zones.size())) order.push_back(d.sel);
+            const gp::Color fill(255, d.sw.r, d.sw.g, d.sw.b);
+            const gp::Color txt = d.sw.darkText ? kInk : kWhite;
+            for (int i : order)
+            {
+                const RECT r = RectOf(d.zones[i]);
+                FillBox(G, r, fill);
+                StrokeBox(G, r, kPaper, 2.f * d.u);
+                const float w = static_cast<float>(r.right - r.left), h = static_cast<float>(r.bottom - r.top);
+                const float fs = std::clamp((std::min)(w, h) * 0.16f, 12.f * d.u, 30.f * d.u);
+                char nb[8];
+                sprintf_s(nb, "%02d", i + 1);
+                const std::wstring num(nb, nb + strlen(nb));
+                Text(G, num, fs, false, txt, r.left + 10 * d.u, r.top + 8 * d.u, w - 20 * d.u, fs * 1.5f);
+                if (i == d.sel || i == d.hoverZone)
+                {
+                    const Cell& c = d.zones[i];
+                    Text(G, std::to_wstring(c.x1 - c.x0) + L" × " + std::to_wstring(c.y1 - c.y0), 11.f * d.u, true, txt,
+                         r.left + 10 * d.u, r.bottom - 30 * d.u, w - 20 * d.u, 22 * d.u);
+                }
+            }
+            if (d.sel >= 0 && d.sel < static_cast<int>(d.zones.size()))
+            {
+                const RECT r = RectOf(d.zones[d.sel]);
+                StrokeBox(G, r, kInk, 3.f * d.u);
+                const float hs = 10.f * d.u;
+                const float xs[3] = { static_cast<float>(r.left), (r.left + r.right) / 2.f, static_cast<float>(r.right) };
+                const float ys[3] = { static_cast<float>(r.top), (r.top + r.bottom) / 2.f, static_cast<float>(r.bottom) };
+                for (int ix = 0; ix < 3; ++ix)
+                    for (int iy = 0; iy < 3; ++iy)
+                    {
+                        if (ix == 1 && iy == 1) continue;
+                        FillBox(G, xs[ix] - hs / 2, ys[iy] - hs / 2, hs, hs, kWhite);
+                        gp::Pen hp(kInk, 2.f);
+                        G.DrawRectangle(&hp, xs[ix] - hs / 2, ys[iy] - hs / 2, hs, hs);
+                    }
+            }
+
+            // header
+            Text(G, L"EDIT GRID", 11.f * d.u, true, kMid, d.ax + 24 * d.u, d.ay + 20 * d.u, 300 * d.u, 18 * d.u);
+            Text(G, d.name, 30.f * d.u, false, kInk, d.ax + 24 * d.u, d.ay + 38 * d.u, 700 * d.u, 44 * d.u);
+
+            // buttons: black text, flat, same as the main window
+            const struct { int id; const wchar_t* label; bool on; } btns[] = {
+                { B_ADD, L"+ ADD ZONE", true },
+                { B_DELETE, L"DELETE ZONE", d.sel >= 0 },
+                { B_CANCEL, L"CANCEL", true },
+                { B_SAVE, L"SAVE", !d.zones.empty() },
+            };
+            for (const auto& b : btns)
+            {
+                const RECT r = BtnRect(b.id);
+                FillBox(G, r, kPaper);
+                const bool hot = b.on && d.hoverBtn == b.id;
+                if (hot) FillBox(G, r, kInk);
+                StrokeBox(G, r, b.on ? kInk : kFaint, 2.f * d.u);
+                Text(G, b.label, 12.f * d.u, true, b.on ? (hot ? kWhite : kInk) : kFaint, r);
+            }
+            const RECT hintFrom = BtnRect(B_DELETE), hintTo = BtnRect(B_CANCEL);
+            Text(G, L"Drag a zone or its edges · arrows move · shift+arrows resize · ctrl+arrows move the left/top edge · del removes · ctrl+Z undo · enter saves · esc cancels",
+                 10.5f * d.u, false, kMid, static_cast<float>(hintFrom.right + 16 * d.u), static_cast<float>(hintFrom.top),
+                 static_cast<float>(hintTo.left - hintFrom.right - 32 * d.u), static_cast<float>(hintFrom.bottom - hintFrom.top));
+            G.Flush(gp::FlushIntentionSync);
+            Present();
+        }
+
+        void AddZone(int cx, int cy)
+        {
+            PushUndo();
+            const int w = std::min(6, d.cols), h = std::min(4, d.rows);
+            Cell c{ std::clamp(cx - w / 2, 0, d.cols - w), std::clamp(cy - h / 2, 0, d.rows - h), 0, 0 };
+            c.x1 = c.x0 + w;
+            c.y1 = c.y0 + h;
+            d.zones.push_back(c);
+            d.sel = static_cast<int>(d.zones.size()) - 1;
+        }
+
+        void DeleteSel()
+        {
+            if (d.sel < 0 || d.sel >= static_cast<int>(d.zones.size())) return;
+            PushUndo();
+            d.zones.erase(d.zones.begin() + d.sel);
+            d.sel = d.zones.empty() ? -1 : std::min(d.sel, static_cast<int>(d.zones.size()) - 1);
+        }
+
+        void Save()
+        {
+            if (d.zones.empty()) return;
+            json::JsonArray zl;
+            for (const Cell& c : d.zones)
+            {
+                json::JsonObject z;
+                z.SetNamedValue(L"X", json::value(Px(c.x0) - d.ax));
+                z.SetNamedValue(L"Y", json::value(Py(c.y0) - d.ay));
+                z.SetNamedValue(L"width", json::value(Px(c.x1) - Px(c.x0)));
+                z.SetNamedValue(L"height", json::value(Py(c.y1) - Py(c.y0)));
+                zl.Append(z);
+            }
+            json::JsonObject info;
+            info.SetNamedValue(L"ref-width", json::value(d.aw));
+            info.SetNamedValue(L"ref-height", json::value(d.ah));
+            info.SetNamedValue(L"zones", zl);
+            info.SetNamedValue(L"sensitivity-radius", json::value(d.sensitivity));
+            json::JsonObject layout;
+            layout.SetNamedValue(L"uuid", json::value(std::wstring_view(d.uuid)));
+            layout.SetNamedValue(L"name", json::value(std::wstring_view(d.name)));
+            layout.SetNamedValue(L"type", json::value(L"canvas"));
+            layout.SetNamedValue(L"info", info);
+
+            auto root = LoadObject(Cfg(L"custom-layouts.json"));
+            json::JsonArray list = root.HasKey(L"custom-layouts") ? root.GetNamedArray(L"custom-layouts") : json::JsonArray{};
+            bool replaced = false;
+            for (uint32_t i = 0; i < list.Size(); ++i)
+            {
+                if (Str(list.GetObjectAt(i), L"uuid") == d.uuid)
+                {
+                    list.SetAt(i, layout);
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) list.Append(layout);
+            root.SetNamedValue(L"custom-layouts", list);
+            SaveObject(Cfg(L"custom-layouts.json"), root);
+            d.saved = true;
+            d.done = true;
+        }
+
+        void KeyDown(WPARAM vk)
+        {
+            const bool shift = GetKeyState(VK_SHIFT) < 0, ctrl = GetKeyState(VK_CONTROL) < 0;
+            switch (vk)
+            {
+            case VK_ESCAPE: d.done = true; return;
+            case VK_RETURN: Save(); return;
+            case VK_DELETE: DeleteSel(); break;
+            case VK_INSERT: AddZone(d.cols / 2, d.rows / 2); break;
+            case 'Z':
+                if (ctrl && !d.undo.empty())
+                {
+                    d.zones = d.undo.back();
+                    d.undo.pop_back();
+                    d.sel = std::min(d.sel, static_cast<int>(d.zones.size()) - 1);
+                }
+                break;
+            case VK_TAB:
+                if (!d.zones.empty())
+                {
+                    const int n = static_cast<int>(d.zones.size());
+                    d.sel = d.sel < 0 ? 0 : (d.sel + (shift ? n - 1 : 1)) % n;
+                }
+                break;
+            case VK_LEFT:
+            case VK_RIGHT:
+            case VK_UP:
+            case VK_DOWN:
+            {
+                if (d.sel < 0 && !d.zones.empty()) { d.sel = 0; break; }
+                if (d.sel < 0) break;
+                const int dx = vk == VK_LEFT ? -1 : (vk == VK_RIGHT ? 1 : 0), dy = vk == VK_UP ? -1 : (vk == VK_DOWN ? 1 : 0);
+                Cell c = d.zones[d.sel];
+                if (ctrl)
+                {
+                    c.x0 = std::clamp(c.x0 + dx, 0, c.x1 - 1);
+                    c.y0 = std::clamp(c.y0 + dy, 0, c.y1 - 1);
+                }
+                else if (shift)
+                {
+                    c.x1 = std::clamp(c.x1 + dx, c.x0 + 1, d.cols);
+                    c.y1 = std::clamp(c.y1 + dy, c.y0 + 1, d.rows);
+                }
+                else
+                {
+                    const int w = c.x1 - c.x0, h = c.y1 - c.y0;
+                    c.x0 = std::clamp(c.x0 + dx, 0, d.cols - w);
+                    c.y0 = std::clamp(c.y0 + dy, 0, d.rows - h);
+                    c.x1 = c.x0 + w;
+                    c.y1 = c.y0 + h;
+                }
+                const Cell& o = d.zones[d.sel];
+                if (c.x0 != o.x0 || c.y0 != o.y0 || c.x1 != o.x1 || c.y1 != o.y1)
+                {
+                    PushUndo();
+                    d.zones[d.sel] = c;
+                }
+                break;
+            }
+            default: return;
+            }
+            Paint();
+        }
+
+        LPCWSTR CursorFor(int mask, bool inside)
+        {
+            if (mask == (M_L | M_T) || mask == (M_R | M_B)) return IDC_SIZENWSE;
+            if (mask == (M_R | M_T) || mask == (M_L | M_B)) return IDC_SIZENESW;
+            if (mask & (M_L | M_R)) return IDC_SIZEWE;
+            if (mask & (M_T | M_B)) return IDC_SIZENS;
+            return inside ? IDC_SIZEALL : IDC_ARROW;
+        }
+
+        LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+        {
+            const POINT p{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            switch (msg)
+            {
+            case WM_LBUTTONDOWN:
+            case WM_LBUTTONDBLCLK:
+            {
+                const int b = HitButton(p);
+                if (b != B_NONE)
+                {
+                    if (b == B_CANCEL) d.done = true;
+                    else if (b == B_SAVE) Save();
+                    else if (b == B_ADD) { AddZone(d.cols / 2, d.rows / 2); Paint(); }
+                    else if (b == B_DELETE) { DeleteSel(); Paint(); }
+                    return 0;
+                }
+                int mask = 0;
+                const int z = HitZone(p, mask);
+                if (z < 0)
+                {
+                    d.sel = -1;
+                    if (msg == WM_LBUTTONDBLCLK && p.x >= d.ax && p.x < d.ax + d.aw && p.y >= d.ay && p.y < d.ay + d.ah)
+                    {
+                        AddZone(Cx(p.x), Cy(p.y));
+                    }
+                    Paint();
+                    return 0;
+                }
+                d.sel = z;
+                PushUndo();
+                d.dragMode = mask ? 2 : 1;
+                d.dragMask = mask;
+                d.dragStart = p;
+                d.dragOrig = d.zones[z];
+                SetCapture(hwnd);
+                Paint();
+                return 0;
+            }
+            case WM_MOUSEMOVE:
+            {
+                if (d.dragMode != 0 && d.sel >= 0)
+                {
+                    Cell c = d.dragOrig;
+                    if (d.dragMode == 1)
+                    {
+                        const int dx = static_cast<int>(std::llround((p.x - d.dragStart.x) * static_cast<double>(d.cols) / d.aw));
+                        const int dy = static_cast<int>(std::llround((p.y - d.dragStart.y) * static_cast<double>(d.rows) / d.ah));
+                        const int w = c.x1 - c.x0, h = c.y1 - c.y0;
+                        c.x0 = std::clamp(c.x0 + dx, 0, d.cols - w);
+                        c.y0 = std::clamp(c.y0 + dy, 0, d.rows - h);
+                        c.x1 = c.x0 + w;
+                        c.y1 = c.y0 + h;
+                    }
+                    else
+                    {
+                        const int cx = Cx(p.x), cy = Cy(p.y);
+                        if (d.dragMask & M_L) c.x0 = std::clamp(cx, 0, c.x1 - 1);
+                        if (d.dragMask & M_R) c.x1 = std::clamp(cx, c.x0 + 1, d.cols);
+                        if (d.dragMask & M_T) c.y0 = std::clamp(cy, 0, c.y1 - 1);
+                        if (d.dragMask & M_B) c.y1 = std::clamp(cy, c.y0 + 1, d.rows);
+                    }
+                    d.zones[d.sel] = c;
+                    Paint();
+                    return 0;
+                }
+                int mask = 0;
+                const int z = HitZone(p, mask);
+                const int b = HitButton(p);
+                if (z != d.hoverZone || b != d.hoverBtn)
+                {
+                    d.hoverZone = z;
+                    d.hoverBtn = b;
+                    Paint();
+                }
+                return 0;
+            }
+            case WM_LBUTTONUP:
+                if (d.dragMode != 0)
+                {
+                    d.dragMode = 0;
+                    ReleaseCapture();
+                    Paint();
+                }
+                return 0;
+            case WM_SETCURSOR:
+            {
+                POINT cp;
+                GetCursorPos(&cp);
+                ScreenToClient(hwnd, &cp);
+                int mask = 0;
+                int z = HitZone(cp, mask);
+                if (d.dragMode != 0) { mask = d.dragMask; z = d.sel; }
+                SetCursor(LoadCursorW(nullptr, HitButton(cp) ? IDC_HAND : CursorFor(mask, z >= 0)));
+                return TRUE;
+            }
+            case WM_KEYDOWN:
+                KeyDown(wp);
+                return 0;
+            case WM_CLOSE:
+                d.done = true;
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+    }
+
+    void OnEditGrid()
+    {
+        if (!HasSel())
+        {
+            return;
+        }
+        using namespace ge;
+        const Entry e = g.entries[g.selectedEntry];
+        const Monitor& m = g.monitors[g.currentMonitor];
+        const RECT mon{ m.left, m.top, m.left + m.width, m.top + m.height };
+        MONITORINFO mi{ sizeof(mi) };
+        if (!GetMonitorInfoW(MonitorFromRect(&mon, MONITOR_DEFAULTTONEAREST), &mi))
+        {
+            return;
+        }
+
+        d = Ed{};
+        d.monX = mon.left;
+        d.monY = mon.top;
+        d.W = mon.right - mon.left;
+        d.H = mon.bottom - mon.top;
+        d.ax = mi.rcWork.left - mon.left;
+        d.ay = mi.rcWork.top - mon.top;
+        d.aw = mi.rcWork.right - mi.rcWork.left;
+        d.ah = mi.rcWork.bottom - mi.rcWork.top;
+        d.u = g.dpi / 96.f;
+        d.sw = SwatchOf(g.selectedEntry);
+        d.sensitivity = e.sensitivity;
+        d.uuid = e.custom ? e.uuid : NewGuid();
+        d.name = e.custom ? DisplayName(e) : DisplayName(e) + L" copy";
+
+        // lattice of roughly square cells, about 40 px (at 100 %) wide
+        const double target = 40.0 * d.u;
+        d.cols = std::max(8, static_cast<int>(std::lround(d.aw / target)));
+        d.rows = std::max(6, static_cast<int>(std::lround(d.ah / target)));
+        for (const RECT& r : ZoneRects(e, d.aw, d.ah, 0))
+        {
+            Cell c{ Cx(r.left + d.ax), Cy(r.top + d.ay), Cx(r.right + d.ax), Cy(r.bottom + d.ay) };
+            if (c.x1 <= c.x0) c.x1 = std::min(c.x0 + 1, d.cols), c.x0 = c.x1 - 1;
+            if (c.y1 <= c.y0) c.y1 = std::min(c.y0 + 1, d.rows), c.y0 = c.y1 - 1;
+            d.zones.push_back(c);
+        }
+        d.sel = d.zones.empty() ? -1 : 0;
+
+        static bool registered = false;
+        if (!registered)
+        {
+            WNDCLASSW wc{};
+            wc.style = CS_DBLCLKS;
+            wc.lpfnWndProc = ge::Proc;
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpszClassName = L"TidyTiles_GridEditor";
+            RegisterClassW(&wc);
+            registered = true;
+        }
+
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = d.W;
+        bi.bmiHeader.biHeight = -d.H;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        d.mem = CreateCompatibleDC(nullptr);
+        d.dib = CreateDIBSection(d.mem, &bi, DIB_RGB_COLORS, &d.bits, nullptr, 0);
+        HGDIOBJ oldBmp = SelectObject(d.mem, d.dib);
+
+        d.wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"TidyTiles_GridEditor", L"TidyTiles - edit grid", WS_POPUP,
+                                d.monX, d.monY, d.W, d.H, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (d.wnd && d.dib)
+        {
+            ShowWindow(g.window, SW_HIDE);
+            Paint();
+            ShowWindow(d.wnd, SW_SHOW);
+            SetForegroundWindow(d.wnd);
+            SetFocus(d.wnd);
+
+            MSG msg;
+            while (!d.done)
+            {
+                const BOOL r = GetMessageW(&msg, nullptr, 0, 0);
+                if (r <= 0)
+                {
+                    if (r == 0) PostQuitMessage(static_cast<int>(msg.wParam)); // pass a quit on to the main loop
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        if (d.wnd) DestroyWindow(d.wnd);
+        SelectObject(d.mem, oldBmp);
+        DeleteObject(d.dib);
+        DeleteDC(d.mem);
+        d.wnd = nullptr;
+
+        ShowWindow(g.window, SW_SHOW);
+        SetForegroundWindow(g.window);
+        if (d.saved)
+        {
+            ReloadAll(d.uuid);
+            SetStatus(L"Saved \"" + d.name + L"\".");
+        }
+    }
+
     void Activate(int hit, bool doubleClick)
     {
         if (hit >= H_TILE && hit < H_MON)
@@ -1409,6 +1962,7 @@ namespace
         case H_ZPLUS: e.zoneCount = std::min(128, e.zoneCount + 1); Redraw(); break;
         case H_SMINUS: e.spacing = std::max(0, e.spacing - 4); e.showSpacing = e.spacing > 0; Redraw(); break;
         case H_SPLUS: e.spacing = std::min(100, e.spacing + 4); e.showSpacing = true; Redraw(); break;
+        case H_EDITGRID: OnEditGrid(); break;
         case H_RENAME: OnRename(); break;
         case H_DELETE: OnDelete(); break;
         case H_APPLY: ApplyAndRefresh(); break;
