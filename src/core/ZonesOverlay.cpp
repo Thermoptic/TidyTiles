@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include <common/LayoutMeta.h>
 #include <common/logger/logger.h>
 #include <common/utils/MsWindowsSettings.h>
 
@@ -318,7 +319,7 @@ ZonesOverlay::RenderResult ZonesOverlay::Render()
         {
             // multiply-like: darken whatever is underneath first, then lay the colour on top
             ID2D1SolidColorBrush* shadeBrush = nullptr;
-            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.f, 0.f, 0.f, 0.34f * animationAlpha), &shadeBrush);
+            m_renderTarget->CreateSolidColorBrush(D2D1::ColorF(0.f, 0.f, 0.f, drawableRect.shade * animationAlpha), &shadeBrush);
             if (shadeBrush)
             {
                 m_renderTarget->FillRectangle(drawableRect.rect, shadeBrush);
@@ -831,14 +832,19 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
     inactiveColor.a = colors.highlightOpacity / 100.f;
     highlightColor.a = colors.highlightOpacity / 100.f;
 
+    float shadeStrength = 0.34f;
     if (swatch)
     {
         // The layout's own colour, same as in the editor: strong fill, number in the editor's text colour.
+        // The OPACITY setting (0 = solid colour, 100 = invisible) fades fill, shade, border and text together.
+        const float f = 1.f - layoutmeta::Opacity() / 100.f;
+        const float fade = (std::min)(1.f, f / 0.74f); // 1 at the default setting
         const float r = swatch->r / 255.f, g = swatch->g / 255.f, b = swatch->b / 255.f;
-        inactiveColor = D2D1::ColorF(r, g, b, 0.74f);
-        highlightColor = D2D1::ColorF(r, g, b, 0.94f);
-        borderColor = D2D1::ColorF(r, g, b, 1.f);
-        numberColor = swatch->darkText ? D2D1::ColorF(0.09f, 0.09f, 0.09f, 1.f) : D2D1::ColorF(1.f, 1.f, 1.f, 1.f);
+        inactiveColor = D2D1::ColorF(r, g, b, f);
+        highlightColor = D2D1::ColorF(r, g, b, (std::min)(1.f, f + 0.2f) * (f > 0.f ? 1.f : 0.f));
+        borderColor = D2D1::ColorF(r, g, b, f);
+        numberColor = swatch->darkText ? D2D1::ColorF(0.09f, 0.09f, 0.09f, fade) : D2D1::ColorF(1.f, 1.f, 1.f, fade);
+        shadeStrength = 0.34f * fade;
     }
 
     std::wstring hexText;
@@ -869,7 +875,8 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                 .showText = showZoneText,
                 .layoutName = layoutName,
                 .hex = hexText,
-                .tinted = swatch != nullptr
+                .tinted = swatch != nullptr,
+                .shade = shadeStrength
             };
 
             m_sceneRects.push_back(drawableRect);
@@ -890,7 +897,8 @@ void ZonesOverlay::DrawActiveZoneSet(const ZonesMap& zones,
                 .showText = showZoneText,
                 .layoutName = layoutName,
                 .hex = hexText,
-                .tinted = swatch != nullptr
+                .tinted = swatch != nullptr,
+                .shade = shadeStrength
             };
 
             m_sceneRects.push_back(drawableRect);

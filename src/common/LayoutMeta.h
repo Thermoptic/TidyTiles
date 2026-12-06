@@ -204,6 +204,31 @@ namespace layoutmeta
         }
     }
 
+    // Transparency of the grids shown over the desktop: 0 = solid colour, 100 = invisible. Default 26.
+    inline int Opacity()
+    {
+        try
+        {
+            auto root = Load();
+            if (root.HasKey(L"opacity"))
+            {
+                const int v = static_cast<int>(root.GetNamedNumber(L"opacity"));
+                if (v >= 0 && v <= 100) return v;
+            }
+        }
+        catch (...)
+        {
+        }
+        return 26;
+    }
+
+    inline void SetOpacity(int value)
+    {
+        auto root = Load();
+        root.SetNamedValue(L"opacity", json::value(value));
+        Save(root);
+    }
+
     // How many lattice columns the edit mode draws across the work area.
     inline int GridCols()
     {

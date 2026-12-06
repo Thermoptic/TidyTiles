@@ -29,6 +29,7 @@ class ZonesOverlay
         std::wstring layoutName;
         std::wstring hex;
         bool tinted = false; // layout colour laid over the desktop like a multiply: darken, then colour
+        float shade = 0.34f; // strength of that darkening
     };
 
     struct AnimationInfo

@@ -797,7 +797,7 @@ namespace
         renameY = applyY - 10 - 34;
         editY = renameY - 10 - 38;
         // the preview follows the monitor's shape as far as the room above the buttons allows
-        const int room = std::max(108, editY - 18 - 102 - 16 - 112);
+        const int room = std::max(108, editY - 18 - 102 - 16 - 146);
         int wanted = 108;
         if (!g.monitors.empty() && g.currentMonitor < static_cast<int>(g.monitors.size()) && g.monitors[g.currentMonitor].width > 0)
         {
@@ -814,7 +814,7 @@ namespace
         H_NONE = -1,
         H_TILE = 0,        // 0..999: a layout card
         H_MON = 1000,      // 1000..1099
-        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN, H_EDITGRID, H_GMINUS, H_GPLUS,
+        H_ZMINUS = 1100, H_ZPLUS, H_SMINUS, H_SPLUS, H_RENAME, H_DELETE, H_APPLY, H_NEW, H_CLOSE, H_MAX, H_MIN, H_EDITGRID, H_GMINUS, H_GPLUS, H_OMINUS, H_OPLUS,
     };
 
     using Swatch = LayoutSwatch;
@@ -822,6 +822,7 @@ namespace
     std::map<std::wstring, int> gColorOverrides;
     std::map<std::wstring, std::wstring> gTemplateNames; // user-given names of the built-in layouts
     int gGridCols = 36;                                  // lattice density of the grid editor
+    int gOpacity = 26;                                   // transparency of the grids on screen, 0 solid .. 100 invisible
 
     std::wstring ColorKey(const Entry& e)
     {
@@ -833,6 +834,7 @@ namespace
         gColorOverrides.clear();
         gTemplateNames.clear();
         gGridCols = layoutmeta::GridCols();
+        gOpacity = layoutmeta::Opacity();
         for (const Entry& e : g.entries)
         {
             const int o = LayoutColorOverride(ColorKey(e));
@@ -1317,6 +1319,7 @@ namespace
             const Entry* cur = HasSel() ? &g.entries[g.selectedEntry] : nullptr;
             Stepper(G, L"ZONES", 0, CanCount() ? std::to_wstring(cur->zoneCount) : (tmpl ? L"–" : std::to_wstring(cur ? ZoneRects(*cur, 1000, 1000, 0).size() : 0)), CanCount(), H_ZMINUS, H_ZPLUS);
             Stepper(G, L"GRID", 2, std::to_wstring(gGridCols), true, H_GMINUS, H_GPLUS);
+            Stepper(G, L"OPACITY", 3, std::to_wstring(gOpacity), true, H_OMINUS, H_OPLUS);
             Stepper(G, L"SPACING", 1, cur && (tmpl ? CanSpace() : true) ? (CurrentSpacing(*cur) > 0 ? std::to_wstring(CurrentSpacing(*cur)) + L" px" : L"off") : L"–", CanSpace(), H_SMINUS, H_SPLUS);
 
             const RECT ed = EditRect();
@@ -1362,11 +1365,11 @@ namespace
         if (In(EditRect(), p)) return HasSel() ? H_EDITGRID : H_NONE;
         if (In(RenameRect(), p)) return CanEdit() ? H_RENAME : H_NONE;
         if (In(DeleteRect(), p)) return CanEdit() ? H_DELETE : H_NONE;
-        for (int row = 0; row < 3; ++row)
+        for (int row = 0; row < 4; ++row)
         {
             const bool on = row == 0 ? CanCount() : (row == 1 ? CanSpace() : true);
-            const int minus = row == 0 ? H_ZMINUS : (row == 1 ? H_SMINUS : H_GMINUS);
-            const int plus = row == 0 ? H_ZPLUS : (row == 1 ? H_SPLUS : H_GPLUS);
+            const int minus = row == 0 ? H_ZMINUS : (row == 1 ? H_SMINUS : (row == 2 ? H_GMINUS : H_OMINUS));
+            const int plus = row == 0 ? H_ZPLUS : (row == 1 ? H_SPLUS : (row == 2 ? H_GPLUS : H_OPLUS));
             if (In(StepRect(row, false), p)) return on ? minus : H_NONE;
             if (In(StepRect(row, true), p)) return on ? plus : H_NONE;
         }
@@ -2145,6 +2148,13 @@ namespace
             DestroyWindow(g.window);
             return;
         }
+        if (hit == H_OMINUS || hit == H_OPLUS)
+        {
+            gOpacity = std::clamp(gOpacity + (hit == H_OPLUS ? 10 : -10), 0, 100);
+            layoutmeta::SetOpacity(gOpacity);
+            Redraw();
+            return;
+        }
         if (hit == H_GMINUS || hit == H_GPLUS)
         {
             gGridCols = std::clamp(gGridCols + (hit == H_GPLUS ? 4 : -4), 8, 96);
@@ -2411,7 +2421,7 @@ namespace
                 auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
                 mm->ptMaxPosition = POINT{ mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top };
                 mm->ptMaxSize = POINT{ mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top };
-                mm->ptMinTrackSize = POINT{ S(720), S(480) };
+                mm->ptMinTrackSize = POINT{ S(720), S(540) };
             }
             return 0;
         }
@@ -2630,7 +2640,7 @@ namespace NativeEditor
             const RECT sr{ saved.x, saved.y, saved.x + saved.w, saved.y + saved.h };
             if (MonitorFromRect(&sr, MONITOR_DEFAULTTONULL))
             {
-                wx = saved.x, wy = saved.y, ww = saved.w, wh = saved.h;
+                wx = saved.x, wy = saved.y, ww = std::max(saved.w, S(720)), wh = std::max(saved.h, S(540));
             }
         }
         g.window = CreateWindowExW(WS_EX_APPWINDOW, kClass, L"TidyTiles - layouts", style, wx, wy, ww, wh,
