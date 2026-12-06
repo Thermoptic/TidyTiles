@@ -1109,6 +1109,7 @@ namespace
             const float asc = fam.GetCellAscent(gp::FontStyleBold) * size / em;
             const float desc = fam.GetCellDescent(gp::FontStyleBold) * size / em;
             dy = (asc + desc) / 2.f - (asc - 0.36f * size);
+            dy += 0.14f * size; // measured: GDI+ still left caps ~1.5px high at 11px
             if (dy < 0.f) dy = 0.f;
         }
         Text(G, s, size, bold, c, static_cast<float>(rc.left), static_cast<float>(rc.top) + dy, static_cast<float>(rc.right - rc.left), static_cast<float>(rc.bottom - rc.top), ha, va);
