@@ -1502,24 +1502,248 @@ namespace
         return true;
     }
 
+    // ---- "New grid" dialog: six ready-made starting points ----------------------------------------
+    namespace np
+    {
+        struct Preset
+        {
+            const wchar_t* name;
+            std::vector<RECT> zones; // x, y, right, bottom on a 1000 x 1000 canvas
+        };
+
+        const std::vector<Preset>& Presets()
+        {
+            static const std::vector<Preset> presets = {
+                { L"Uno", { { 200, 120, 800, 880 } } },
+                { L"Akimbo", { { 0, 0, 500, 1000 }, { 500, 0, 1000, 1000 } } },
+                { L"Trinity", { { 0, 0, 500, 1000 }, { 500, 0, 1000, 500 }, { 500, 500, 1000, 1000 } } },
+                { L"Quartet", { { 0, 0, 500, 500 }, { 500, 0, 1000, 500 }, { 0, 500, 500, 1000 }, { 500, 500, 1000, 1000 } } },
+                { L"Quintet", { { 0, 0, 333, 500 }, { 333, 0, 667, 500 }, { 667, 0, 1000, 500 }, { 0, 500, 500, 1000 }, { 500, 500, 1000, 1000 } } },
+                { L"Sextet", { { 0, 0, 333, 500 }, { 333, 0, 667, 500 }, { 667, 0, 1000, 500 }, { 0, 500, 333, 1000 }, { 333, 500, 667, 1000 }, { 667, 500, 1000, 1000 } } },
+            };
+            return presets;
+        }
+
+        constexpr int kW = 840, kH = 300, kCardW = 118, kCardGap = 12, kPrevH = 84, kPad = 36;
+
+        struct St
+        {
+            HWND wnd = nullptr;
+            int hover = -1; // 0..5 a preset, 100 the cancel button
+            int chosen = -1;
+            bool done = false;
+        } st;
+
+        RECT CardBox(int i) { return Rc(kPad + i * (kCardW + kCardGap), 96, kCardW, 20 + 6 + kPrevH); }
+        RECT PrevBox(int i) { const RECT c = CardBox(i); return Rc(c.left, c.top + 26, kCardW, kPrevH); }
+        RECT CancelBox() { return Rc(kW - kPad - 110, 232, 110, 34); }
+
+        int Hit(POINT p)
+        {
+            for (int i = 0; i < 6; ++i)
+            {
+                if (In(CardBox(i), p)) return i;
+            }
+            return In(CancelBox(), p) ? 100 : -1;
+        }
+
+        void Paint(HDC dc)
+        {
+            const float s = g.dpi / 96.f;
+            const int pw = static_cast<int>(kW * s), ph = static_cast<int>(kH * s);
+            HDC mem = CreateCompatibleDC(dc);
+            HBITMAP bmp = CreateCompatibleBitmap(dc, pw, ph);
+            HGDIOBJ old = SelectObject(mem, bmp);
+            {
+                gp::Graphics G(mem);
+                G.SetSmoothingMode(gp::SmoothingModeAntiAlias);
+                G.SetTextRenderingHint(gp::TextRenderingHintAntiAlias);
+                G.Clear(kPaper);
+                gp::Matrix view(s, 0.f, 0.f, s, 0.f, 0.f);
+                G.SetTransform(&view);
+
+                Text(G, L"NEW GRID", 18, true, kInk, kPad, 26, 400, 28);
+                Text(G, L"Pick a starting point. You can reshape it afterwards with Edit Grid.", 12, false, kMid, kPad, 58, 600, 20);
+
+                const auto& presets = Presets();
+                for (int i = 0; i < 6; ++i)
+                {
+                    const RECT c = CardBox(i), pv = PrevBox(i);
+                    const bool hot = st.hover == i;
+                    Text(G, presets[i].name, 13, true, kInk, static_cast<float>(c.left), static_cast<float>(c.top), static_cast<float>(kCardW), 22.f);
+                    FillBox(G, pv, kInk);
+                    static const int kTint[6] = { 2, 1, 0, 10, 8, 6 }; // blue, orange, yellow, green, violet, teal
+                    const Swatch& sw = LayoutSwatchAt(kTint[i]);
+                    for (const RECT& z : presets[i].zones)
+                    {
+                        const float x = pv.left + 6 + (kCardW - 12) * z.left / 1000.f, y = pv.top + 6 + (kPrevH - 12) * z.top / 1000.f;
+                        const float w = (kCardW - 12) * (z.right - z.left) / 1000.f - 2.f, h = (kPrevH - 12) * (z.bottom - z.top) / 1000.f - 2.f;
+                        FillBox(G, x + 1, y + 1, w, h, ColorOf(sw));
+                    }
+                    if (hot)
+                    {
+                        RECT outline = pv;
+                        InflateRect(&outline, 3, 3);
+                        StrokeBox(G, outline, kInk, 3.f);
+                    }
+                }
+
+                const RECT cb = CancelBox();
+                StrokeBox(G, cb, kInk, 2.f);
+                if (st.hover == 100) FillBox(G, cb, kBtn);
+                Text(G, L"CANCEL", 11, true, kInk, cb);
+                StrokeBox(G, Rc(0, 0, kW, kH), kInk, 4.f);
+            }
+            BitBlt(dc, 0, 0, pw, ph, mem, 0, 0, SRCCOPY);
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+        }
+
+        LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+        {
+            const float s = g.dpi / 96.f;
+            const POINT pt{ static_cast<LONG>(GET_X_LPARAM(lp) / s), static_cast<LONG>(GET_Y_LPARAM(lp) / s) };
+            switch (msg)
+            {
+            case WM_PAINT:
+            {
+                PAINTSTRUCT ps;
+                HDC dc = BeginPaint(hwnd, &ps);
+                Paint(dc);
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+            case WM_ERASEBKGND:
+                return 1;
+            case WM_MOUSEMOVE:
+            {
+                TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+                TrackMouseEvent(&tme);
+                const int h = Hit(pt);
+                SetCursor(LoadCursorW(nullptr, h >= 0 ? IDC_HAND : IDC_ARROW));
+                if (h != st.hover)
+                {
+                    st.hover = h;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                }
+                return 0;
+            }
+            case WM_MOUSELEAVE:
+                st.hover = -1;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            case WM_LBUTTONDOWN:
+            {
+                const int h = Hit(pt);
+                if (h >= 0 && h < 6) st.chosen = h;
+                if (h >= 0) st.done = true;
+                return 0;
+            }
+            case WM_KEYDOWN:
+                if (wp == VK_ESCAPE) st.done = true;
+                else if (wp >= '1' && wp <= '6') { st.chosen = static_cast<int>(wp - '1'); st.done = true; }
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
+
+        // Shows the dialog; returns the chosen preset index or -1.
+        int Pick()
+        {
+            static bool registered = false;
+            if (!registered)
+            {
+                WNDCLASSW wc{};
+                wc.lpfnWndProc = Proc;
+                wc.hInstance = GetModuleHandleW(nullptr);
+                wc.lpszClassName = L"TidyTiles_NewGrid";
+                RegisterClassW(&wc);
+                registered = true;
+            }
+            st = St{};
+            const float s = g.dpi / 96.f;
+            const int w = static_cast<int>(kW * s), h = static_cast<int>(kH * s);
+            RECT owner{};
+            GetWindowRect(g.window, &owner);
+            const int x = owner.left + ((owner.right - owner.left) - w) / 2, y = owner.top + ((owner.bottom - owner.top) - h) / 2;
+            st.wnd = CreateWindowExW(WS_EX_TOOLWINDOW, L"TidyTiles_NewGrid", L"New grid", WS_POPUP, x, y, w, h, g.window, nullptr, GetModuleHandleW(nullptr), nullptr);
+            if (!st.wnd)
+            {
+                return -1;
+            }
+            EnableWindow(g.window, FALSE);
+            ShowWindow(st.wnd, SW_SHOW);
+            SetForegroundWindow(st.wnd);
+            SetFocus(st.wnd);
+            MSG msg;
+            while (!st.done)
+            {
+                const BOOL r = GetMessageW(&msg, nullptr, 0, 0);
+                if (r <= 0)
+                {
+                    if (r == 0) PostQuitMessage(static_cast<int>(msg.wParam));
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            EnableWindow(g.window, TRUE);
+            DestroyWindow(st.wnd);
+            SetForegroundWindow(g.window);
+            return st.chosen;
+        }
+    }
+
+    // A new custom layout made of the given zones (1000 x 1000 canvas); returns its uuid.
+    std::wstring CreateCanvas(const std::wstring& name, const std::vector<RECT>& zones)
+    {
+        json::JsonArray zl;
+        for (const RECT& r : zones)
+        {
+            json::JsonObject z;
+            z.SetNamedValue(L"X", json::value(static_cast<int>(r.left)));
+            z.SetNamedValue(L"Y", json::value(static_cast<int>(r.top)));
+            z.SetNamedValue(L"width", json::value(static_cast<int>(r.right - r.left)));
+            z.SetNamedValue(L"height", json::value(static_cast<int>(r.bottom - r.top)));
+            zl.Append(z);
+        }
+        json::JsonObject info;
+        info.SetNamedValue(L"ref-width", json::value(1000));
+        info.SetNamedValue(L"ref-height", json::value(1000));
+        info.SetNamedValue(L"zones", zl);
+        info.SetNamedValue(L"sensitivity-radius", json::value(20));
+        const std::wstring id = NewGuid();
+        json::JsonObject layout;
+        layout.SetNamedValue(L"uuid", json::value(std::wstring_view(id)));
+        layout.SetNamedValue(L"name", json::value(std::wstring_view(name)));
+        layout.SetNamedValue(L"type", json::value(L"canvas"));
+        layout.SetNamedValue(L"info", info);
+        auto root = LoadObject(Cfg(L"custom-layouts.json"));
+        json::JsonArray list = root.HasKey(L"custom-layouts") ? root.GetNamedArray(L"custom-layouts") : json::JsonArray{};
+        list.Append(layout);
+        root.SetNamedValue(L"custom-layouts", list);
+        SaveObject(Cfg(L"custom-layouts.json"), root);
+        return id;
+    }
+
     void OnNew()
     {
         if (AtLayoutLimit())
         {
             return;
         }
-        std::vector<Field> f{ { L"Name", L"My grid" }, { L"Rows", L"2", true }, { L"Columns", L"3", true } };
-        if (!Prompt(g.window, L"New grid layout", f))
+        const int pick = np::Pick();
+        if (pick < 0)
         {
             return;
         }
-        const int rows = std::clamp(_wtoi(f[1].value.c_str()), 1, 20);
-        const int cols = std::clamp(_wtoi(f[2].value.c_str()), 1, 20);
-        CreateGrid(f[0].value.empty() ? L"My grid" : f[0].value, rows, cols);
-        LoadEntries();
-        ReloadAll(g.entries.back().uuid);
+        const auto& preset = np::Presets()[pick];
+        const std::wstring id = CreateCanvas(preset.name, preset.zones);
+        ReloadAll(id);
         g.scroll = MaxScroll();
-        SetStatus(L"Created. Drag the orange dividers to resize, then Apply.");
+        EnsureSelectedVisible();
+        SetStatus(L"Created \"" + std::wstring(preset.name) + L"\". Use Edit Grid to reshape it, then Apply.");
     }
 
     void OnRename()
